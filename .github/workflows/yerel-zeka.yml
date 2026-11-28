@@ -11,7 +11,7 @@ on:
         default: true
   push:
     branches: [main]
-    paths: ['web/yerel-zeka/**', '.github/workflows/yerel-zeka.yml']
+    paths: ['.github/workflows/yerel-zeka.yml'] # paketler ağır (≈17 GB): yalnız iş akışı değişince ya da elle
 
 permissions:
   contents: write

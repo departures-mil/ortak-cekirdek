@@ -4,6 +4,7 @@
    node paket-yap.js ocr <model-klasörü> <çıktı>                      → ocr.tar
    node paket-yap.js mt <nllb-klasörü> <çıktı>                        → mt-meta.tar + büyük .onnx dosyaları ayrı varlık
    node paket-yap.js llm <model.gguf> <çıktı> <12b|4b>                → llm-<v>.gguf.NNN parçaları + llm-<v>.json
+   node paket-yap.js telefon <ocr-klasörü> <nllb-klasörü> <ort.wasm> <mt-ort.wasm> <çıktı>  → telefon.json + 19 MB parçalar
    node paket-yap.js manifest <çıktı> <sürüm>                         → paketler.json (boyut + SHA-256) */
 'use strict';
 const fs = require('fs');
@@ -96,6 +97,36 @@ function llm(gguf, out, variant) { // >2 GB: sürüm varlıkları en çok 2 GB �
   console.log('→ llm', variant, name, (size / 1073741824).toFixed(2), 'GB', parts.length, 'parça');
 }
 
+// Telefon (Android WebView / tarayıcı) paketleri: raw.githubusercontent.com (CORS açık) ve jsDelivr (≤20 MB) üzerinden indirilir →
+// her dosya 19 MB'lık parçalara bölünür; parça ve dosya SHA-256'ları telefon.json'da. Çalışma zamanı onnxruntime-web (wasm).
+function telefon(ocrSrc, nllbSrc, ortWasm, mtWasm, out, tjsFile) {
+  const PART = 19 * 1048576, packs = {};
+  const add = (pack, rel, file) => {
+    const buf = fs.readFileSync(file), parts = [];
+    for (let i = 0, off = 0; off < buf.length || i === 0; i++, off += PART) {
+      const name = `${pack}/${rel}.p${String(i).padStart(3, '0')}`, slice = buf.subarray(off, Math.min(buf.length, off + PART));
+      fs.mkdirSync(path.dirname(path.join(out, name)), { recursive: true }); fs.writeFileSync(path.join(out, name), slice);
+      parts.push({ name, size: slice.length, sha256: crypto.createHash('sha256').update(slice).digest('hex') });
+      if (off + PART >= buf.length) break;
+    }
+    (packs[pack] = packs[pack] || { files: [] }).files.push({ path: rel, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex'), parts });
+  };
+  const map = { 'det-mobile.onnx': 'pp-ocrv5_mobile_det.onnx', 'rec-latin.onnx': 'latin_pp-ocrv5_mobile_rec.onnx', 'rec-arabic.onnx': 'arabic_pp-ocrv5_mobile_rec.onnx', 'dict-latin.txt': 'ppocrv5_latin_dict.txt', 'dict-arabic.txt': 'ppocrv5_arabic_dict.txt' };
+  for (const [to, from] of Object.entries(map)) add('ocr', to, path.join(ocrSrc, from));
+  add('ocr', 'ort.wasm', ortWasm);
+  for (const l of ['tur', 'eng']) add('ocr', l + '.traineddata.gz', path.join(ocrSrc, 'tessdata', l + '.traineddata.gz'));
+  const id = 'nllb-200-distilled-600M';
+  for (const f of fs.readdirSync(nllbSrc)) if (/\.json$/.test(f)) add('mt', `${id}/${f}`, path.join(nllbSrc, f));
+  for (const f of ['encoder_model_quantized.onnx', 'decoder_model_merged_quantized.onnx']) add('mt', `${id}/onnx/${f}`, path.join(nllbSrc, 'onnx', f));
+  add('mt', 'ort.wasm', mtWasm);
+  // transformers.js depoya konmaz: telefon jsDelivr npm'den (sürüm sabit) indirir, SHA-256 burada sabitlenir
+  if (tjsFile) { const b = fs.readFileSync(tjsFile), h = crypto.createHash('sha256').update(b).digest('hex');
+    packs.mt.files.push({ path: 'transformers.web.min.js', size: b.length, sha256: h, parts: [{ name: 'mt/transformers.web.min.js', url: `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${VER.transformers}/dist/transformers.web.min.js`, size: b.length, sha256: h }] }); }
+  for (const p of Object.values(packs)) { p.bytes = p.files.reduce((a, f) => a + f.size, 0); p.version = crypto.createHash('sha256').update(p.files.map((f) => f.sha256).join('')).digest('hex').slice(0, 16); }
+  fs.writeFileSync(path.join(out, 'telefon.json'), JSON.stringify({ version: 1, created: new Date().toISOString(), packs }, null, 1));
+  console.log('→ telefon', Object.entries(packs).map(([k, p]) => k + ' ' + (p.bytes / 1048576).toFixed(1) + ' MB').join(', '));
+}
+
 function manifest(out, version) {
   const files = fs.readdirSync(out);
   const ent = (asset, x) => Object.assign({ asset, size: fs.statSync(path.join(out, asset)).size, sha256: sha(path.join(out, asset)) }, x);
@@ -117,4 +148,5 @@ else if (cmd === 'ocr') ocr(a1, a2);
 else if (cmd === 'mt') mt(a1, a2);
 else if (cmd === 'llm') llm(a1, a2, a3);
 else if (cmd === 'manifest') manifest(a1, a2);
+else if (cmd === 'telefon') telefon(a1, a2, a3, process.argv[6], process.argv[7], process.argv[8]);
 else { console.error('kullanım: paket-yap.js runtime|ocr|mt|manifest …'); process.exit(2); }

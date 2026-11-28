@@ -13,11 +13,11 @@ const IDX = { tr: 0, en: 1, ar: 2 };
 const NAMES = { tr: 'Turkish', en: 'English', ar: 'Arabic' };
 
 /** TranslateGemma resmî istem biçimi + havacılık yönergesi ve zorunlu terimler */
-function gemmaPrompt(text, from, to, terms) {
+function gemmaPrompt(text, from, to, terms, domain) {
   const S = NAMES[from], T = NAMES[to];
   const gl = (terms || []).map((e) => `${e[IDX[from]]} = ${e[IDX[to]]}`).join('; ');
   return `<start_of_turn>user\nYou are a professional ${S} (${from}) to ${T} (${to}) translator. Your goal is to accurately convey the meaning and nuances of the original ${S} text while adhering to ${T} grammar, vocabulary, and cultural sensitivities. ` +
-    `The text comes from official aviation training and operations documents: use standard ICAO/EASA aviation terminology and a formal register; keep numbers, units, codes and abbreviations unchanged.` +
+    (domain === 'genel' ? `Keep numbers, names, units and codes unchanged.` : `The text comes from official aviation training and operations documents: use standard ICAO/EASA aviation terminology and a formal register; keep numbers, units, codes and abbreviations unchanged.`) +
     (gl ? ` Use exactly these term translations: ${gl}.` : '') +
     `\nProduce only the ${T} translation, without any additional explanations or commentary. Please translate the following ${S} text into ${T}:\n\n\n${text}<end_of_turn>\n<start_of_turn>model\n`;
 }
@@ -32,6 +32,11 @@ function detect(s) {
 const lower = (s, l) => String(s || '').toLocaleLowerCase(l === 'tr' ? 'tr' : l === 'en' ? 'en' : undefined);
 const norm = (s, l) => lower(s, l).replace(/[“”"«»]/g, '').replace(/\s+/g, ' ').replace(/[.。!?؟]+$/, '').trim();
 
+// sözlükte bulunsa da "zorunlu terim" sayılmayacak işlev sözcükleri / sayılar (istemi kalabalıklaştırmasın)
+const STOP = new Set(('ve veya ya da ile için gibi olan her tüm bütün bir iki üç dört beş altı yedi sekiz dokuz on yüz bin ilk son yeni eski çok az daha en fazla var yok evet hayır değil kadar göre ait hakkında dahil hariç önce sonra ' +
+  'and or with for such as that is every all a an the one two three four five six seven eight nine ten hundred thousand first last new old very few more most none yes no not until about including excluding before after of to in on at by ' +
+  'و أو مع لـ مثل الذي كل جميع اثنان ثلاثة أربعة خمسة ستة سبعة ثمانية تسعة عشرة مئة ألف الأول الأخير جديد قديم جداً قليل أكثر لا نعم ليس حتى حول قبل بعد في على من إلى').split(/\s+/));
+
 class Memory {
   constructor() { this.map = { tr: new Map(), en: new Map(), ar: new Map() }; this.terms = []; this.sig = ''; }
   load(entries) { // [[tr, en, ar], ...] ya da [{tr,en,ar}]
@@ -41,7 +46,7 @@ class Memory {
     this.map = { tr: new Map(), en: new Map(), ar: new Map() }; this.terms = [];
     for (const e of list) {
       for (const l of ['tr', 'en', 'ar']) { const k = norm(e[IDX[l]], l); if (k && !this.map[l].has(k)) this.map[l].set(k, e); }
-      if (String(e[0]).split(/\s+/).length <= 6) this.terms.push(e);
+      if (String(e[0]).split(/\s+/).length <= 6 && !STOP.has(lower(e[0], 'tr')) && !STOP.has(lower(e[1], 'en'))) this.terms.push(e);
     }
   }
   exact(text, from, to) { const e = this.map[from].get(norm(text, from)); return e ? e[IDX[to]] : null; }
@@ -73,8 +78,8 @@ function create(opts) {
   async function nllb() {
     if (!nllbP) nllbP = (async () => {
       const T = o.transformers; if (!T) throw new Error('NLLB: transformers yok');
-      T.env.allowRemoteModels = false; T.env.allowLocalModels = true; T.env.localModelPath = o.modelDir; T.env.useFSCache = false;
-      const devices = o.devices || (process.platform === 'win32' ? ['dml', 'cpu'] : ['cpu']);
+      if (o.configureEnv) o.configureEnv(T.env); else { T.env.allowRemoteModels = false; T.env.allowLocalModels = true; T.env.localModelPath = o.modelDir; T.env.useFSCache = false; }
+      const devices = o.devices || (typeof process !== 'undefined' && process.platform === 'win32' ? ['dml', 'cpu'] : ['cpu']);
       let last;
       for (const device of devices) {
         try { const p = await T.pipeline('translation', o.modelId, { dtype: o.dtype, device }); p._fcDevice = device; return p; } catch (e) { last = e; }
@@ -100,11 +105,11 @@ function create(opts) {
     return ollamaModel;
   }
 
-  async function viaOllama(text, from, to, terms) {
+  async function viaOllama(text, from, to, terms, domain) {
     const model = await findOllama(); if (!model) return null;
     const gl = terms.map((e) => `- ${e[IDX[from]]} → ${e[IDX[to]]}`).join('\n');
-    const prompt = `You are a certified aviation translator (ICAO, EASA, FAA terminology). Translate the text from ${NAMES[from]} to ${NAMES[to]}.\n` +
-      `Use formal, official register suitable for aviation training and regulatory documents — never colloquial.\n` +
+    const prompt = (domain === 'genel' ? `You are a professional translator. Translate the text from ${NAMES[from]} to ${NAMES[to]} naturally and accurately.\n` : `You are a certified aviation translator (ICAO, EASA, FAA terminology). Translate the text from ${NAMES[from]} to ${NAMES[to]}.\n` +
+      `Use formal, official register suitable for aviation training and regulatory documents — never colloquial.\n`) +
       `Keep numbers, units, codes, call signs and abbreviations (e.g. AGL, VFR, METAR) exactly as written. Keep line breaks.\n` +
       (gl ? `Mandatory terminology (always use these translations):\n${gl}\n` : '') +
       `Output ONLY the translation, nothing else.\n\nText:\n${text}`;
@@ -141,14 +146,14 @@ function create(opts) {
     for (const p of paras) { if ((cur + p).length > max && cur) { out.push(cur); cur = ''; } cur += p; }
     if (cur) out.push(cur); return out;
   }
-  async function viaLlm(text, from, to) {
+  async function viaLlm(text, from, to, domain) {
     if (!o.llm) return null;
     let res = '';
     for (const part of chunks(text, 1600)) {
       const lead = part.match(/^\s*/)[0], trail = part.match(/\s*$/)[0], core = part.trim();
       if (!core) { res += part; continue; }
       const ex = mem.exact(core, from, to);
-      const out = ex || await o.llm.complete(gemmaPrompt(core, from, to, mem.termsIn(core, from)), { maxTokens: Math.min(4096, Math.round(core.length * 2) + 64) });
+      const out = ex || await o.llm.complete(gemmaPrompt(core, from, to, mem.termsIn(core, from), domain), { maxTokens: Math.min(4096, Math.round(core.length * 2) + 64) });
       if (!out || !String(out).trim()) return null;
       res += lead + String(out).replace(/<end_of_turn>[\s\S]*$/, '').trim() + trail;
     }
@@ -165,8 +170,8 @@ function create(opts) {
       if (x.memory) mem.load(x.memory);
       const exact = mem.exact(text, from, to); if (exact) return { text: exact, engine: 'bellek' };
       const terms = mem.termsIn(text, from);
-      if (x.llm !== false && o.llm) { try { const r = await viaLlm(text, from, to); if (r) return Object.assign(r, { terms: terms.length }); } catch (e) { /* NLLB'ye geç */ } }
-      if (x.ollama !== false) { const r = await viaOllama(text, from, to, terms); if (r) return Object.assign(r, { terms: terms.length }); }
+      if (x.llm !== false && o.llm) { try { const r = await viaLlm(text, from, to, x.domain); if (r) return Object.assign(r, { terms: terms.length }); } catch (e) { /* NLLB'ye geç */ } }
+      if (x.ollama !== false) { const r = await viaOllama(text, from, to, terms, x.domain); if (r) return Object.assign(r, { terms: terms.length }); }
       const r = await viaNllb(text, from, to); r.terms = terms.length; return r;
     },
     async warm() { await nllb(); return true; },
@@ -174,4 +179,5 @@ function create(opts) {
   };
 }
 
-module.exports = { create, detect, sentences, Memory, NLLB, gemmaPrompt };
+const FCMT_API = { create, detect, sentences, Memory, NLLB, gemmaPrompt };
+if (typeof module === 'object' && module.exports) module.exports = FCMT_API; else self.FCMT = FCMT_API; // tarayıcı / Web Worker

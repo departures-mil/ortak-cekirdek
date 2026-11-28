@@ -44,3 +44,11 @@ Ana süreç dosyaları (`fc-yerel-zeka-main.js`, `fc-yerel-zeka-preload.js`, `yz
 kalabilir: iş parçacığı kaynakları ana süreçte okunur; yerel çalışma zamanı (DLL) kullanıcı klasöründen yüklenir.
 
 Lisanslar: PaddleOCR / Tesseract Apache-2.0 · TranslateGemma: Gemma Kullanım Koşulları · NLLB-200 CC-BY-NC-4.0 (ticari olmayan; uygulamalar ücretsiz dağıtılıyor) · onnxruntime MIT · transformers.js Apache-2.0.
+
+## Telefon (Android WebView) ve tarayıcı — `telefon/`
+`fc-yerel-zeka-web.js` masaüstü kabuğu yoksa aynı `window.fcYerelZeka` arayüzünü tarayıcı içinde kurar. Paketler `yerel-zeka-telefon` dalında
+19 MB'lık parçalar (raw.githubusercontent.com, yedek jsDelivr; CI: `yerel-zeka-telefon.yml`, gerçek Chromium'da uçtan uca denenir),
+IndexedDB `fc-yerel-zeka`'da saklanır, yarıda kalırsa inmiş parçalar yeniden inmez. İşlem Web Worker'da (`fc-yz-isci.js`):
+OCR = PP-OCRv5 mobil + Tesseract tur/eng (~37 MB), çeviri = NLLB-200 8 bit (~920 MB, 4 GB+ bellekli telefon önerilir).
+Uygulamaya: `telefon/*` + `fc-ocr.js` + `fc-mt.js` tek klasöre, sayfada `fc-yerel-zeka-web.js` sonra `fc-yerel-zeka-ui.js`.
+CSP: `connect-src` raw.githubusercontent.com + cdn.jsdelivr.net, `script-src 'wasm-unsafe-eval'`, `worker-src 'self'`.

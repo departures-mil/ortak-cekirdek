@@ -128,7 +128,7 @@ const ops = {
     const r = await ocr.recognize(img, { langs: a.langs || ['tr', 'en', 'ar'] });
     return { text: r.text, lines: r.lines.map((l) => ({ text: l.text, rtl: l.rtl })), items: r.items.map((i) => ({ text: i.text, score: +i.score.toFixed(3), script: i.script, box: i.box.map((p) => [Math.round(p[0]), Math.round(p[1])]) })), ms: r.ms };
   },
-  async translate(a) { return getMt().translate(a.text, a.from, a.to, { memory: a.memory, ollama: a.ollama, llm: a.llm }); },
+  async translate(a) { return getMt().translate(a.text, a.from, a.to, { memory: a.memory, ollama: a.ollama, llm: a.llm, domain: a.domain }); },
   async warm(a) { if (a && a.ocr) await getOcr(a.quality); if (a && a.mt) await getMt().warm(); return true; },
   async status() { return { ocr: !!ocrP, mt: mt ? mt.status() : null }; },
 };

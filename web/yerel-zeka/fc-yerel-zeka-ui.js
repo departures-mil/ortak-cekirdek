@@ -3,7 +3,7 @@
      FCYZ.status()                    → { ocr: hazır mı, mt: hazır mı, packs, ... }
      FCYZ.ocr(kaynak, {langs, quality}) → { text, lines, items }  kaynak: File/Blob/img/canvas/ImageData
      FCYZ.translate(metin, kaynakDil|'auto', hedefDil, {memory}) → { text, engine }
-     FCYZ.card({ lang })              → Ayarlar için "Çevrimdışı yapay zekâ" kartı (indirme, ilerleme, sil, seçenekler)
+     FCYZ.card({ lang, packs })       → Ayarlar için (packs: ['ocr','llm','mt'] — uygulamanın kullandıkları) "Çevrimdışı yapay zekâ" kartı (indirme, ilerleme, sil, seçenekler)
    Metinler tr / en / ar (Arapça sağdan sola). */
 (function () {
   'use strict';
@@ -72,7 +72,7 @@
       if (!B()) throw new Error('Yerel zekâ yok');
       // bellek (terim sözlüğü) iş parçacığında kalır: aynı dizi ikinci kez gönderilmez
       const memory = o.memory && o.memory !== lastMem ? o.memory : undefined;
-      const r = await B().cevir({ text, from: from || 'auto', to, memory, ollama: o.ollama, llm: o.llm });
+      const r = await B().cevir({ text, from: from || 'auto', to, memory, ollama: o.ollama, llm: o.llm, domain: o.domain });
       if (memory) lastMem = memory;
       return r;
     },
@@ -92,7 +92,7 @@
       let st = null;
       const render = () => {
         rows.innerHTML = '';
-        for (const k of ['ocr', 'llm', 'mt']) {
+        for (const k of ((o && o.packs) || ['ocr', 'llm', 'mt'])) {
           if (!st.packs[k]) continue;
           const p = st.packs[k], rt = st.packs.runtime, inst = p.installed && rt.installed, r = document.createElement('div'); r.className = 'fcyz-row';
           const extra = rt.installed ? 0 : (rt.bytes || 0);
@@ -103,6 +103,7 @@
           else { btn.textContent = t.install; btn.disabled = !st.supported; btn.onclick = async () => { prog.hidden = false; try { await B().kur([k]); } catch (e) { info.textContent = t.err + ': ' + e.message; } st = await B().durum(); render(); }; }
           h.appendChild(btn); rows.appendChild(r);
         }
+        if (st.platform === 'web') el.querySelectorAll('.fcyz-opt').forEach((x) => x.remove());
         el.querySelectorAll('[data-o]').forEach((c) => { c.checked = (st.settings || {})[c.dataset.o] !== false; c.onchange = async () => { st = await B().ayar({ [c.dataset.o]: c.checked }); }; });
       };
       const off = B().ilerleme((d) => {

@@ -1,0 +1,67 @@
+name: Yerel zeka telefon paketleri
+
+# Telefon (Android WebView) ve tarayıcı için çevrimdışı OCR (PaddleOCR PP-OCRv5 mobil + Tesseract tur/eng) ve çeviri (NLLB-200 8 bit)
+# paketleri: 19 MB'lık parçalar "yerel-zeka-telefon" dalına konur (raw.githubusercontent.com CORS açık; jsDelivr yedek ≤20 MB).
+# Önce gerçek Chromium'da uçtan uca denenir.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['web/yerel-zeka/telefon/**', 'web/yerel-zeka/fc-ocr.js', 'web/yerel-zeka/fc-mt.js', 'web/yerel-zeka/araclar/paket-yap.js', 'web/yerel-zeka/araclar/telefon-e2e.js', '.github/workflows/yerel-zeka-telefon.yml']
+
+permissions:
+  contents: write
+
+env:
+  OCR_KAYNAK: https://github.com/GreatV/oar-ocr/releases/download/v0.3.0
+  NLLB: https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main
+
+jobs:
+  telefon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: OCR modelleri (SHA-256 sabit) + Tesseract tur/eng
+        run: |
+          set -e; mkdir -p /tmp/ocr/tessdata; cd /tmp/ocr
+          while read -r sum f; do curl -fsSL --retry 3 -o "$f" "$OCR_KAYNAK/$f"; echo "$sum  $f" | sha256sum -c -; done <<'EOF'
+          1eb7b4f7ab657ebd1c66d5f79bca7497f29768a2e3c15e52daecbba1a8e4a039 pp-ocrv5_mobile_det.onnx
+          e3a6bfeea1c8a01d6fccfd480a0bd363fd907f8c65931e228bb2736f5c3e142f latin_pp-ocrv5_mobile_rec.onnx
+          2768206d9a0ce48eba45b59619184e18161dde8f44115f029920ca17a9dc0384 arabic_pp-ocrv5_mobile_rec.onnx
+          ccbcc45730b3fbbd9050c5bc74db6a99067141ef1035e3d14889a84a6b9b1aff ppocrv5_latin_dict.txt
+          7f92f7dbb9b75a4787a83bfb4f6d14a8ab515525130c9d40a9036f61cf6999e9 ppocrv5_arabic_dict.txt
+          EOF
+          for l in tur eng; do npm pack --silent @tesseract.js-data/$l@1.0.0 >/dev/null; tar xzf tesseract.js-data-$l-1.0.0.tgz; cp package/4.0.0_best_int/$l.traineddata.gz tessdata/; rm -rf package *.tgz; done
+          echo "384ba0dc28040451b7818d7d60e0a88df0d3003fa5a01d713a468779bc3d8c04  tessdata/tur.traineddata.gz" | sha256sum -c -
+          echo "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91  tessdata/eng.traineddata.gz" | sha256sum -c -
+      - name: NLLB-200 (8 bit) + wasm çalışma zamanları
+        run: |
+          set -e; mkdir -p /tmp/nllb/onnx /tmp/rt; cd /tmp/nllb
+          for f in config.json generation_config.json tokenizer.json tokenizer_config.json special_tokens_map.json; do curl -fsSL --retry 3 -o $f "$NLLB/$f" || rm -f $f; done
+          for f in encoder_model_quantized.onnx decoder_model_merged_quantized.onnx; do curl -fSL --retry 3 -o onnx/$f "$NLLB/onnx/$f"; done
+          cd /tmp/rt
+          npm pack --silent onnxruntime-web@1.22.0 >/dev/null && mkdir a && tar xzf onnxruntime-web-1.22.0.tgz -C a && cp a/package/dist/ort-wasm-simd-threaded.wasm ort-ocr.wasm
+          V=$(node -p "require('$GITHUB_WORKSPACE/web/yerel-zeka/telefon/vendor/transformers-ort.json').version")
+          npm pack --silent onnxruntime-web@$V >/dev/null && mkdir b && tar xzf onnxruntime-web-$V.tgz -C b && cp b/package/dist/ort-wasm-simd-threaded.asyncify.wasm ort-mt.wasm
+          npm pack --silent @huggingface/transformers@4.3.2 >/dev/null && mkdir c && tar xzf huggingface-transformers-4.3.2.tgz -C c && cp c/package/dist/transformers.web.min.js /tmp/rt/
+          cmp b/package/dist/ort-wasm-simd-threaded.asyncify.mjs $GITHUB_WORKSPACE/web/yerel-zeka/telefon/vendor/ort-wasm-simd-threaded.asyncify.mjs
+          ls -la /tmp/nllb/onnx /tmp/rt
+      - name: Parçala
+        working-directory: web/yerel-zeka
+        run: node araclar/paket-yap.js telefon /tmp/ocr /tmp/nllb /tmp/rt/ort-ocr.wasm /tmp/rt/ort-mt.wasm /tmp/telefon /tmp/rt/transformers.web.min.js && du -sh /tmp/telefon
+      - name: Gerçek Chromium'da uçtan uca (indir → OCR → çeviri)
+        run: |
+          set -e; mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --silent playwright-core@1 && npx --yes playwright@1 install --with-deps chromium >/dev/null
+          PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core node $GITHUB_WORKSPACE/web/yerel-zeka/araclar/telefon-e2e.js /tmp/telefon ocr mt
+      - name: yerel-zeka-telefon dalına yayınla
+        run: |
+          set -e; cd /tmp/telefon
+          git init -q -b yerel-zeka-telefon && git config user.name "github-actions" && git config user.email "actions@github.com"
+          printf '# Yerel zekâ — telefon paketleri\nOtomatik üretilir (%s). Elle değiştirmeyin.\n' "$GITHUB_SHA" > README.md
+          git add -A && git commit -q -m "Telefon paketleri ($GITHUB_SHA)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" HEAD:yerel-zeka-telefon
+          curl -fsS "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/yerel-zeka-telefon/telefon.json" | head -c 300 || true
