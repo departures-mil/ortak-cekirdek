@@ -121,7 +121,7 @@ function telefon(ocrSrc, nllbSrc, ortWasm, mtWasm, out, tjsFile) {
   add('mt', 'ort.wasm', mtWasm);
   // transformers.js depoya konmaz: telefon jsDelivr npm'den (sürüm sabit) indirir, SHA-256 burada sabitlenir
   if (tjsFile) { const b = fs.readFileSync(tjsFile), h = crypto.createHash('sha256').update(b).digest('hex');
-    packs.mt.files.push({ path: 'transformers.web.min.js', size: b.length, sha256: h, parts: [{ name: 'mt/transformers.web.min.js', url: `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${VER.transformers}/dist/transformers.web.min.js`, size: b.length, sha256: h }] }); }
+    packs.mt.files.push({ path: 'transformers.min.js', size: b.length, sha256: h, parts: [{ name: 'mt/transformers.min.js', url: `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${VER.transformers}/dist/transformers.min.js`, size: b.length, sha256: h }] }); }
   for (const p of Object.values(packs)) { p.bytes = p.files.reduce((a, f) => a + f.size, 0); p.version = crypto.createHash('sha256').update(p.files.map((f) => f.sha256).join('')).digest('hex').slice(0, 16); }
   fs.writeFileSync(path.join(out, 'telefon.json'), JSON.stringify({ version: 1, created: new Date().toISOString(), packs }, null, 1));
   console.log('→ telefon', Object.entries(packs).map(([k, p]) => k + ' ' + (p.bytes / 1048576).toFixed(1) + ' MB').join(', '));

@@ -67,7 +67,7 @@ function getMt(files) {
   if (files) mtFiles = files;
   if (!mtP) mtP = (async function () {
     // transformers.js paketle birlikte iner (jsDelivr npm, sürüm + SHA-256 sabit) ve Blob adresinden yüklenir
-    var T = await import(URL.createObjectURL(new Blob([mtFiles['transformers.web.min.js']], { type: 'text/javascript' })));
+    var T = await import(URL.createObjectURL(new Blob([mtFiles['transformers.min.js']], { type: 'text/javascript' })));
     var wasm = new Uint8Array(await ab(mtFiles['ort.wasm']));
     var id = 'nllb-200-distilled-600M';
     mt = self.FCMT.create({

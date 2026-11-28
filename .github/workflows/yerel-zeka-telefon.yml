@@ -47,12 +47,12 @@ jobs:
           npm pack --silent onnxruntime-web@1.22.0 >/dev/null && mkdir a && tar xzf onnxruntime-web-1.22.0.tgz -C a && cp a/package/dist/ort-wasm-simd-threaded.wasm ort-ocr.wasm
           V=$(node -p "require('$GITHUB_WORKSPACE/web/yerel-zeka/telefon/vendor/transformers-ort.json').version")
           npm pack --silent onnxruntime-web@$V >/dev/null && mkdir b && tar xzf onnxruntime-web-$V.tgz -C b && cp b/package/dist/ort-wasm-simd-threaded.asyncify.wasm ort-mt.wasm
-          npm pack --silent @huggingface/transformers@4.3.2 >/dev/null && mkdir c && tar xzf huggingface-transformers-4.3.2.tgz -C c && cp c/package/dist/transformers.web.min.js /tmp/rt/
+          npm pack --silent @huggingface/transformers@4.3.2 >/dev/null && mkdir c && tar xzf huggingface-transformers-4.3.2.tgz -C c && cp c/package/dist/transformers.min.js /tmp/rt/
           cmp b/package/dist/ort-wasm-simd-threaded.asyncify.mjs $GITHUB_WORKSPACE/web/yerel-zeka/telefon/vendor/ort-wasm-simd-threaded.asyncify.mjs
           ls -la /tmp/nllb/onnx /tmp/rt
       - name: Parçala
         working-directory: web/yerel-zeka
-        run: node araclar/paket-yap.js telefon /tmp/ocr /tmp/nllb /tmp/rt/ort-ocr.wasm /tmp/rt/ort-mt.wasm /tmp/telefon /tmp/rt/transformers.web.min.js && du -sh /tmp/telefon
+        run: node araclar/paket-yap.js telefon /tmp/ocr /tmp/nllb /tmp/rt/ort-ocr.wasm /tmp/rt/ort-mt.wasm /tmp/telefon /tmp/rt/transformers.min.js && du -sh /tmp/telefon
       - name: Gerçek Chromium'da uçtan uca (indir → OCR → çeviri)
         run: |
           set -e; mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --silent playwright-core@1 && npx --yes playwright@1 install --with-deps chromium >/dev/null
