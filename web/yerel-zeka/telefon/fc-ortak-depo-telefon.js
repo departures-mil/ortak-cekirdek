@@ -1,11 +1,11 @@
 /* Telefon ortak paket deposu (Android) — bütün APK'lar aynı çevrimdışı çeviri/OCR parçalarını TEK klasörden kullanır.
-   Klasör: /sdcard/ClaudeCevrimdisiPaketler/yerel-zeka-telefon  (köprü: FcPaketDeposu.java)
+   Klasör: /sdcard/ClaudeCevrimdisiPaketler/yerel-zeka-telefon  (köprü: FcPaketDeposu.java → window.FcPaketDeposu)
    fc-yerel-zeka-web.js'ten ÖNCE yüklenir. Köprü yoksa ya da "tüm dosyalara erişim" izni verilmemişse hiçbir şey yapmaz;
    o zaman eski davranış (uygulamanın kendi IndexedDB'si) sürer.
    Arayüz: window.FCYZ_PARCA {get, put, del, keys, durumOku, durumYaz}; window.FCYZ_DEPO_IZIN() izin ekranını açar. */
 (function () {
   'use strict';
-  var B = window.AndroidBridge;
+  var B = window.FcPaketDeposu || window.AndroidBridge;
   if (!B || typeof B.depoHazir !== 'function') return;
   window.FCYZ_DEPO_IZIN = function () { try { B.depoIzinIste(); } catch (e) { /* */ } };
   window.FCYZ_DEPO_DURUM = function () { try { return B.depoHazir() === '1'; } catch (e) { return false; } };
@@ -29,7 +29,7 @@
   function liste() { try { return JSON.parse(B.depoListe() || '[]'); } catch (e) { return []; } }
 
   window.FCYZ_PARCA = {
-    keys: function () { return Promise.resolve(liste().map(function (x) { return dec(x.name); })); },
+    keys: function () { return Promise.resolve(liste().filter(function (x) { return x.name.indexOf('__') > 0; }).map(function (x) { return dec(x.name); })); }, // yalnız paket parçaları (telefon.json vb. değil)
     get: function (name) {
       var d = enc(name);
       var var_ = liste().some(function (x) { return x.name === d; });
