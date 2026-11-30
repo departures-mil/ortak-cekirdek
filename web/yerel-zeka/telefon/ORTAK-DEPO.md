@@ -26,3 +26,5 @@ Bilgisayardan doldurma: `C:\Claude Programlarım\_Telefon-Ortak-Depo\TELEFON-PAK
 bir kez iner, SHA-256 ile doğrulanır, adb ile telefona kopyalanır, `durum.json` + `telefon.json` yazılır).
 
 Bağlı uygulamalar: Kitaplık 2.16.5.
+## Kural: yeni APK'lar (2026-11-30)
+Bu depoyu kullanan her APK (çeviri/OCR içeren bütün programlar) şunları sağlar: (1) FcPaketDeposu köprüsü + shouldInterceptRequest + MANAGE_EXTERNAL_STORAGE manifestte; (2) telefon USB'deyken `C:\Claude Programlarım\_Telefon-Ortak-Depo\TELEFON-IZIN-VER.cmd` izni bütün programlara verir, kullanıcıdan izin ekranı açması istenmez; (3) paketler yalnız ortak klasörden okunur, program başına ayrı indirme yapılmaz; (4) bu özellik eklenen her program 'Bağlı uygulamalar' listesine yazılır.
