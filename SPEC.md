@@ -41,6 +41,9 @@ Asset URL: `https://github.com/departures-mil/<repo>/releases/download/v<version
 ## İndirme göstergesi
 Her iki modda: yüzde, "X.X MB / Y.Y MB", "kalan Z.Z MB", hız "N.N MB/sn". Yama modunda ayrıca "yalnızca değişen kısımlar" (en: "changed parts only", ar: "الأجزاء المتغيرة فقط").
 
+## İndirme bağlantısı (kullanıcı isteği 2026-11-30)
+Güncellemeler (yama ve tam dosya), çevrimdışı paketler ve diğer bütün indirmeler **her bağlantı türünde** yapılır: Wi‑Fi, mobil veri, ethernet. "Yalnız Wi‑Fi" şartı konmaz (Android'de `NetworkType.UNMETERED`, `ConnectivityResult.wifi` denetimi, `DownloadManager` için `setAllowedNetworkTypes(NETWORK_WIFI)` / `setAllowedOverMetered(false)` YASAK; Windows'ta ölçülü bağlantı engeli yok). Wi‑Fi yoksa mobil veriyle iner; yalnızca hiç bağlantı yoksa beklenir.
+
 ## Admin gelen kutusu (tek nokta)
 Firestore REST, proje `comm-calc-103111111`, koleksiyon `mesajlar` (yalnız ekleme yapılabilir). Alanlar (stringValue): `tur` ("oneri" | "hata" | "cokme"), `uygulama`, `surum`, `platform`, `dil`, `mesaj`, `iletisim` (isteğe bağlı), `zaman` (ISO), `cihaz` (rastgele anonim id). Gönderilemeyenler yerel kuyruğa alınır, sonra tekrar denenir. Yedek: FormSubmit.
 Çökme raporları da aynı koleksiyona `tur:"cokme"` ile gider; günde en çok 5 rapor, aynı hata imzası bir kez.
