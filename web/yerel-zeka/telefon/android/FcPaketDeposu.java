@@ -1,4 +1,4 @@
-package com.fc.cekirdek;
+package com.departuresmil.ortak;
 
 import android.content.Context;
 import android.content.Intent;
@@ -24,8 +24,8 @@ import java.util.regex.Pattern;
  *   /sdcard/ClaudeCevrimdisiPaketler/yerel-zeka-telefon
  * Kullanım (her uygulamanın WebView'ında):
  *   FcPaketDeposu depo = new FcPaketDeposu(context);
- *   webView.addJavascriptInterface(depo, "AndroidBridge");   // zaten başka köprü varsa depo* yöntemlerini ona ekleyin
- *   WebViewClient.shouldInterceptRequest içinde: WebResourceResponse r = depo.intercept(request); if (r != null) return r;
+ *   webView.addJavascriptInterface(depo, "FcPaketDeposu");
+ *   WebViewClient.shouldInterceptRequest EN BAŞINDA: WebResourceResponse r = depo.intercept(request); if (r != null) return r;
  * AndroidManifest: MANAGE_EXTERNAL_STORAGE (Android 11+) ve WRITE_EXTERNAL_STORAGE maxSdkVersion=29.
  * Web tarafı: fc-ortak-depo-telefon.js. Köprü/izin yoksa uygulama kendi IndexedDB'sine düşer.
  */
