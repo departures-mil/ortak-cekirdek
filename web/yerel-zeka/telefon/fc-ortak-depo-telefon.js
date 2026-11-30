@@ -13,8 +13,10 @@
 
   var URL_TABAN = 'https://fc-depo.invalid/';
   var DILIM = 786432; // 768 KB (base64 ile ~1 MB köprü çağrısı)
-  var AD = /^[A-Za-z0-9._-]{1,200}$/;
-  var ok = function (n) { if (!AD.test(n)) throw new Error('geçersiz dosya adı'); return n; };
+  var AD = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/; // "." ile başlayamaz (".." yok)
+  /* Parça adları alt klasörlü ("mt/nllb.../x.onnx.p000"); depoda düz dosya adı: "/" → "__" */
+  var enc = function (n) { var d = String(n).replace(/\//g, '__'); if (!AD.test(d)) throw new Error('geçersiz dosya adı'); return d; };
+  var dec = function (d) { return d.replace(/__/g, '/'); };
 
   function b64(blob) {
     return new Promise(function (res, rej) {
@@ -27,15 +29,15 @@
   function liste() { try { return JSON.parse(B.depoListe() || '[]'); } catch (e) { return []; } }
 
   window.FCYZ_PARCA = {
-    keys: function () { return Promise.resolve(liste().map(function (x) { return x.name; })); },
+    keys: function () { return Promise.resolve(liste().map(function (x) { return dec(x.name); })); },
     get: function (name) {
-      ok(name);
-      var var_ = liste().some(function (x) { return x.name === name; });
+      var d = enc(name);
+      var var_ = liste().some(function (x) { return x.name === d; });
       if (!var_) return Promise.resolve(undefined);
-      return fetch(URL_TABAN + encodeURIComponent(name), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('depo okuma ' + r.status); return r.blob(); });
+      return fetch(URL_TABAN + encodeURIComponent(d), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('depo okuma ' + r.status); return r.blob(); });
     },
     put: function (name, blob) {
-      ok(name);
+      name = enc(name);
       var off = 0;
       var adim = function () {
         if (off >= blob.size) { return Promise.resolve(B.depoBitir(name, blob.size)).then(function (s) { if (s !== '1') throw new Error('depo yazma doğrulanamadı: ' + name); }); }
@@ -47,7 +49,7 @@
       };
       return adim();
     },
-    del: function (name) { ok(name); try { B.depoSil(name); } catch (e) { /* */ } return Promise.resolve(); },
+    del: function (name) { name = enc(name); try { B.depoSil(name); } catch (e) { /* */ } return Promise.resolve(); },
     /* Kurulu paket kaydı da ortak: başka uygulama aynı paketi "kurulu" görür. { ocr:{version,bytes,at}, mt:{...} } */
     durumOku: function () { try { return JSON.parse(B.depoDurumOku() || '{}'); } catch (e) { return {}; } },
     durumYaz: function (packs) { try { B.depoDurumYaz(JSON.stringify(packs || {})); } catch (e) { /* */ } },
