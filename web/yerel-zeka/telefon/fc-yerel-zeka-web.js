@@ -57,7 +57,13 @@
   }
   function loadManifest() {
     return fetchAny('telefon.json').then(function (r) { return r.json(); }).then(function (m) { manifest = m; return put('meta', 'manifest', m).then(function () { return m; }); })
-      .catch(function () { return get('meta', 'manifest').then(function (m) { manifest = m || null; return manifest; }); });
+      .catch(function () {
+        return get('meta', 'manifest').then(function (m) {
+          if (m || !ORTAK()) return m;
+          // internet yok + bu uygulamada kayıt yok: ortak depoya bilgisayardan konmuş telefon.json
+          return ORTAK().get('telefon.json').then(function (b) { return b ? b.text().then(JSON.parse) : null; }).catch(function () { return null; });
+        }).then(function (m) { manifest = m || null; return manifest; });
+      });
   }
   var hex = function (buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); };
 
