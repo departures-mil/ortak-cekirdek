@@ -42,6 +42,26 @@ function install(opt) {
   const saveState = (s) => { fs.mkdirSync(root, { recursive: true }); const t = path.join(root, 'durum.json.tmp'); fs.writeFileSync(t, JSON.stringify(s, null, 1)); fs.renameSync(t, path.join(root, 'durum.json')); };
   const emit = (ev) => { for (const wc of listeners) { try { if (!wc.isDestroyed()) wc.send('fcyz:ilerleme', ev); } catch (e) {} } };
 
+  // ---- Ortak ilerleme: bir program indirirken öbür programlar aynı indirmeyi (yüzde, MB, hız, süre) gösterir; aynı dosya ikinci kez inmez ----
+  const ILR = () => path.join(root, '.ilerleme.json');
+  let indiriyorum = false, ilrYaz = 0, ilrGordu = false;
+  const programAdi = (() => { try { return app.getName(); } catch (e) { return ''; } })();
+  function ortakYaz(ev, bitti) {
+    if (bitti) { try { fs.unlinkSync(ILR()); } catch (e) { /* */ } return; }
+    const now = Date.now(); if (now - ilrYaz < 1000 && ev.phase === 'indiriliyor') return; ilrYaz = now;
+    try { const t = ILR() + '.' + process.pid; fs.writeFileSync(t, JSON.stringify(Object.assign({}, ev, { program: programAdi, pid: process.pid, t: now }))); fs.renameSync(t, ILR()); } catch (e) { /* */ }
+  }
+  function ortakOku() {
+    try { const d = JSON.parse(fs.readFileSync(ILR(), 'utf8')); if (d.pid === process.pid || Date.now() - d.t > 20000) return null; return d; } catch (e) { return null; }
+  }
+  const izle = setInterval(() => {
+    if (indiriyorum || !listeners.size) return;
+    const d = ortakOku();
+    if (d) { ilrGordu = true; emit(Object.assign({}, d, { baska: d.program || true })); }
+    else if (ilrGordu) { ilrGordu = false; emit({ phase: 'bitti', pct: 100, baska: true }); } // öbür program bitirdi: kartlar "Kurulu" olsun
+  }, 2000);
+  if (izle.unref) izle.unref();
+
   function get(url, headers, redirects = 6) {
     return new Promise((res, rej) => {
       const req = (url.startsWith('http:') ? http : https).get(url, { headers: Object.assign({ 'user-agent': 'fc-yerel-zeka' }, headers || {}) }, (r) => {
@@ -124,7 +144,8 @@ function install(opt) {
       if (!kil) { emit({ phase: 'bekliyor' }); kil = await deposu.kilitBekle(root, 'indir', () => iptalEdildi); } // başka program indiriyor: bitince kalanı
       if (!kil) throw new Error('iptal');
     } catch (e) { busy = null; throw e; }
-    try { return await installPacks0(names); } finally { busy = null; if (kil) kil.birak(); }
+    indiriyorum = true;
+    try { return await installPacks0(names); } finally { indiriyorum = false; ortakYaz(null, true); busy = null; if (kil) kil.birak(); }
   }
   async function installPacks0(names) {
     const m = await loadManifest(); if (!m) throw new Error('Paket listesine ulaşılamadı (internet gerekli)');
@@ -149,7 +170,7 @@ function install(opt) {
       if (now - lastT >= 500) { const inst = (done - lastD) / ((now - lastT) / 1000); speed = speed ? speed * 0.7 + inst * 0.3 : inst; lastT = now; lastD = done; }
       if (now - lastEmit >= 250 || done >= total) {
         lastEmit = now; const MB = 1048576;
-        emit({ phase: 'indiriliyor', pct: total ? Math.min(100, done / total * 100) : 0, doneMB: done / MB, totalMB: total / MB, leftMB: Math.max(0, total - done) / MB, speed: speed / MB, eta: speed > 0 ? Math.round((total - done) / speed) : null, pack: cur });
+        const ev = { phase: 'indiriliyor', pct: total ? Math.min(100, done / total * 100) : 0, doneMB: done / MB, totalMB: total / MB, leftMB: Math.max(0, total - done) / MB, speed: speed / MB, eta: speed > 0 ? Math.round((total - done) / speed) : null, pack: cur }; emit(ev); ortakYaz(ev);
       }
     } };
     let cur = null;
@@ -157,7 +178,7 @@ function install(opt) {
       for (const p of todo) {
         cur = p.name; const tmp = path.join(root, '.indirilen', p.name), dest = path.join(root, p.name);
         for (const f of p.files) await download(f, path.join(tmp, f.asset), prog, signal);
-        emit({ phase: 'aciliyor', pack: p.name, pct: 100 });
+        emit({ phase: 'aciliyor', pack: p.name, pct: 100 }); ortakYaz({ phase: 'aciliyor', pack: p.name, pct: 100 });
         const stage = path.join(root, '.kurulan-' + p.name); fs.rmSync(stage, { recursive: true, force: true }); fs.mkdirSync(stage, { recursive: true });
         for (const f of p.files) {
           const src = path.join(tmp, f.asset);
@@ -186,7 +207,7 @@ function install(opt) {
     return { root, platform: platKey, supported: !!(m && packFiles(m, 'runtime')), busy: !!busy, version: m && m.version,
       packs: Object.fromEntries(['runtime', 'ocr', 'mt', 'llm'].map((n) => [n, { installed: !!s.packs[n], bytes: size(n), variant: m && n === 'llm' ? packKey(m, n) : undefined, update: !!(s.packs[n] && m && packFiles(m, n) && s.packs[n].version !== packVer(m, n)) }])),
       kok: root, otomatik: (s.settings || {}).otomatik !== false, bekci: bekciDurum,
-      ramGB: Math.round(ramGB), ocr: ready(['runtime', 'ocr']), mt: ready(['runtime', 'mt']) || ready(['runtime', 'llm']), llm: ready(['runtime', 'llm']), settings: s.settings || {} };
+      ramGB: Math.round(ramGB), ortakIlerleme: indiriyorum ? null : ortakOku(), ocr: ready(['runtime', 'ocr']), mt: ready(['runtime', 'mt']) || ready(['runtime', 'llm']), llm: ready(['runtime', 'llm']), settings: s.settings || {} };
   }
 
   function startWorker() {

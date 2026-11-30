@@ -9,7 +9,7 @@
   'use strict';
   const B = () => window.fcYerelZeka;
   const L = {
-    tr: { title: 'Çevrimdışı yapay zekâ', intro: 'İnternet yokken de en yüksek kalitede metin okuma (OCR) ve çeviri. Modeller bir kez iner, bu bilgisayarda kalır; program güncellemelerinde yeniden inmez.',
+    tr: { other: 'Başka programda iniyor (aynı dosya, bir kez iner)', title: 'Çevrimdışı yapay zekâ', intro: 'İnternet yokken de en yüksek kalitede metin okuma (OCR) ve çeviri. Modeller bir kez iner, bu bilgisayarda kalır; program güncellemelerinde yeniden inmez.',
       ocr: 'Metin okuma (OCR)', ocrD: 'PaddleOCR PP-OCRv5 (sunucu modeli) + Tesseract — Türkçe, İngilizce, Arapça; eğik / gürültülü fotoğraflar, Arapça rakamlar.',
       mt: 'Hızlı çeviri', mtD: 'NLLB-200 sinirsel çeviri (tam duyarlık) — tr ↔ en ↔ ar, resmî dil; havacılık terimleri uygulamanın terim sözlüğünden zorunlu.',
       llm: 'En yüksek kalitede çeviri', llmD: 'TranslateGemma (Google, Gemma 3 tabanlı çeviri modeli) — havacılık terminolojisi ve resmî dil yönergesiyle; terim sözlüğü zorunlu. Bu bilgisayara göre model: ',
@@ -17,7 +17,7 @@
       gpu: 'Ekran kartını kullan (DirectML — daha hızlı)', ollama: 'Bilgisayarda Ollama varsa çeviride onu kullan (en yüksek kalite)',
       dl: 'İndiriliyor', unpack: 'Kuruluyor…', done: 'Tamamlandı', err: 'Hata', left: 'kalan', speed: 'hız', eta: 'süre', unsupported: 'Bu sürümde yerel zekâ yok.',
       confirmRemove: 'Paket kaldırılsın mı? Gerekirse yeniden indirilebilir.', auto: 'Eksik paketlerin hepsini internet olduğunda arka planda kendiliğinden indir, denetle ve onar; bitince bildirim göster', loc: 'Paket klasörü (bütün programlar ortak kullanır, iki kez yer kaplamaz)', wait: 'Başka bir program paket indiriyor; o bitince kalanlar inecek…', move: 'Daha önce inmiş paket ortak klasöre aktarılıyor (yeniden indirilmiyor)…', u: ['sa', 'dk', 'sn', 'MB/sn'] },
-    en: { title: 'Offline AI', intro: 'Highest-quality text recognition (OCR) and translation even without internet. Models are downloaded once and stay on this computer; app updates do not download them again.',
+    en: { other: 'Downloading in another program (same files, downloaded once)', title: 'Offline AI', intro: 'Highest-quality text recognition (OCR) and translation even without internet. Models are downloaded once and stay on this computer; app updates do not download them again.',
       ocr: 'Text recognition (OCR)', ocrD: 'PaddleOCR PP-OCRv5 (server model) + Tesseract — Turkish, English, Arabic; skewed / noisy photos, Arabic digits.',
       mt: 'Fast translation', mtD: 'NLLB-200 neural translation (full precision) — tr ↔ en ↔ ar, formal register; aviation terms enforced from the app glossary.',
       llm: 'Highest-quality translation', llmD: 'TranslateGemma (Google, translation model based on Gemma 3) — with aviation terminology and formal-register instructions; glossary terms enforced. Model for this computer: ',
@@ -25,7 +25,7 @@
       gpu: 'Use the graphics card (DirectML — faster)', ollama: 'Use Ollama for translation if installed on this computer (highest quality)',
       dl: 'Downloading', unpack: 'Installing…', done: 'Completed', err: 'Error', left: 'left', speed: 'speed', eta: 'time', unsupported: 'Offline AI is not available in this build.',
       confirmRemove: 'Remove this pack? It can be downloaded again later.', auto: 'Download, check and repair all missing packs automatically in the background when online; notify when done', loc: 'Pack folder (shared by all programs, never stored twice)', wait: 'Another program is downloading packs; the rest will follow when it finishes…', move: 'Moving an already-downloaded pack into the shared folder (no re-download)…', u: ['h', 'min', 's', 'MB/s'] },
-    ar: { title: 'الذكاء الاصطناعي دون اتصال', intro: 'قراءة النصوص (OCR) والترجمة بأعلى جودة حتى دون إنترنت. تُنزَّل النماذج مرة واحدة وتبقى على هذا الحاسوب، ولا يُعاد تنزيلها عند تحديث البرنامج.',
+    ar: { other: 'يجري التنزيل في برنامج آخر (الملفات نفسها، تُنزَّل مرة واحدة)', title: 'الذكاء الاصطناعي دون اتصال', intro: 'قراءة النصوص (OCR) والترجمة بأعلى جودة حتى دون إنترنت. تُنزَّل النماذج مرة واحدة وتبقى على هذا الحاسوب، ولا يُعاد تنزيلها عند تحديث البرنامج.',
       ocr: 'قراءة النصوص (OCR)', ocrD: 'PaddleOCR PP-OCRv5 (نموذج الخادم) + Tesseract — التركية والإنجليزية والعربية؛ الصور المائلة أو المشوشة والأرقام العربية.',
       mt: 'ترجمة سريعة', mtD: 'ترجمة عصبية NLLB-200 (دقة كاملة) — تركي ↔ إنجليزي ↔ عربي بلغة رسمية؛ مصطلحات الطيران مُلزِمة من مسرد البرنامج.',
       llm: 'ترجمة بأعلى جودة', llmD: 'TranslateGemma (من Google، نموذج ترجمة مبني على Gemma 3) — بتوجيهات مصطلحات الطيران واللغة الرسمية؛ مصطلحات المسرد مُلزِمة. النموذج المناسب لهذا الحاسوب: ',
@@ -109,10 +109,11 @@
       };
       const off = B().ilerleme((d) => {
         prog.hidden = false;
+        const kim = d.baska ? `<span><b>${t.other}${typeof d.baska === 'string' ? ': ' + String(d.baska).replace(/[<>&"]/g, '') : ''}</b></span>` : '';
         if (d.phase === 'indiriliyor') {
           bar.style.width = d.pct.toFixed(1) + '%';
-          info.innerHTML = `<span><b>${t.dl}: %${d.pct.toFixed(1)}</b></span><span>${d.doneMB.toFixed(1)} / ${d.totalMB.toFixed(1)} MB</span><span>${t.left}: ${d.leftMB.toFixed(1)} MB</span><span>${t.speed}: ${d.speed.toFixed(2)} ${t.u[3]}</span><span>${t.eta}: ${fmtEta(d.eta, t.u)}</span>`;
-        } else if (d.phase === 'aciliyor') info.textContent = t.unpack;
+          info.innerHTML = kim + `<span><b>${t.dl}: %${d.pct.toFixed(1)}</b></span><span>${d.doneMB.toFixed(1)} / ${d.totalMB.toFixed(1)} MB</span><span>${t.left}: ${d.leftMB.toFixed(1)} MB</span><span>${t.speed}: ${d.speed.toFixed(2)} ${t.u[3]}</span><span>${t.eta}: ${fmtEta(d.eta, t.u)}</span>`;
+        } else if (d.phase === 'aciliyor') info.textContent = (d.baska ? t.other + ' — ' : '') + t.unpack;
         else if (d.phase === 'bekliyor') info.textContent = t.wait;
         else if (d.phase === 'aktariliyor') info.textContent = t.move;
         else if (d.phase === 'bitti') { bar.style.width = '100%'; info.textContent = '✓ ' + t.done; stCache = null; B().durum().then((s) => { st = s; render(); }); }
@@ -120,7 +121,7 @@
       });
       const obs = new MutationObserver(() => { if (!el.isConnected) { off(); obs.disconnect(); } });
       setTimeout(() => { if (el.parentNode) obs.observe(document.body, { childList: true, subtree: true }); }, 0);
-      B().durum().then((s) => { st = s; render(); if (s.busy) prog.hidden = false; });
+      B().durum().then((s) => { st = s; render(); if (s.busy || s.ortakIlerleme) prog.hidden = false; if (s.ortakIlerleme) info.textContent = t.other + '…'; });
       return el;
     },
   };
