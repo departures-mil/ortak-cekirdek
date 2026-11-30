@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
 public class FcPaketDeposu {
     public static final String KLASOR = "ClaudeCevrimdisiPaketler/yerel-zeka-telefon";
     private static final String HOST = "fc-depo.invalid";
-    private static final Pattern AD = Pattern.compile("^[A-Za-z0-9._-]{1,200}$");
+    private static final Pattern AD = Pattern.compile("^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$") /* "." ile başlayamaz */;
     private static final String DURUM = "durum.json";
 
     private final Context ctx;
