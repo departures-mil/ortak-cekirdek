@@ -36,8 +36,17 @@ public class FcPaketDeposu {
     private static final String DURUM = "durum.json";
 
     private final Context ctx;
+    private static volatile FcPaketDeposu son;
 
-    public FcPaketDeposu(Context context) { this.ctx = context.getApplicationContext(); }
+    public FcPaketDeposu(Context context) { this.ctx = context.getApplicationContext(); son = this; }
+
+    /** Kaynağı elde olmayan (smali) kabuklar için: WebViewClient.shouldInterceptRequest başına tek satır
+     *  invoke-static {p2}, Lcom/departuresmil/ortak/FcPaketDeposu;->kesisim(Landroid/webkit/WebResourceRequest;)Landroid/webkit/WebResourceResponse;
+     *  null değilse onu döndür. Köprü henüz kurulmadıysa null. */
+    public static WebResourceResponse kesisim(WebResourceRequest r) {
+        FcPaketDeposu d = son;
+        return d == null ? null : d.intercept(r);
+    }
 
     private boolean izinli() {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
