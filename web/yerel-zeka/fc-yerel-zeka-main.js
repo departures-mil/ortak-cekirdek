@@ -3,7 +3,11 @@
      runtime-<platform>  onnxruntime-node (Windows'ta DirectML ile GPU), transformers.js, tesseract.js
      ocr                 PaddleOCR PP-OCRv5 (sunucu + hızlı algılama, Latin [tr/en] + Arapça tanıma) + Tesseract tur/eng
      mt                  NLLB-200 (Meta) çeviri modeli, tam duyarlık (fp32)
-   Paketler kullanıcı veri klasörüne (<userData>/yerel-zeka) iner: program güncellemelerinden etkilenmez, bir kez iner.
+   Paketler ORTAK DEPOYA iner (fc-paket-deposu: D:\ClaudeCevrimdisiPaketler\yerel-zeka gibi, sistem dışı diskte): bütün programlar
+   aynı dosyaları kullanır, iki kez yer kaplamaz, program güncellemelerinden etkilenmez. Eski sürümlerin <userData>/yerel-zeka
+   klasörlerindeki paketler yeniden indirilmeden depoya alınır (bu programınki taşınır, öbür programlarınki kopyalanır; onlar da
+   güncellenince kendi eski kopyalarını siler). Arka plan bekçisi: açılıştan ~20 sn sonra eksik/bozuk paketleri bulur, internet
+   varsa hepsini kendiliğinden indirir (yoksa 10 dk'da bir dener), 6 saatte bir yeni sürüm denetler, bitince bildirim gösterir.
    İndirme: yüzde + inen/toplam MB + kalan MB + hız + süre; yarıda kalırsa kaldığı yerden; SHA-256 doğrulanır.
 
    Kullanım (main.js):  require('./fc-yerel-zeka-main').install({ app, ipcMain });
@@ -17,13 +21,16 @@ const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const os = require('os');
 const tar = require('./fc-tar');
+const deposu = require('./fc-paket-deposu');
 
 const RELEASE = 'https://github.com/departures-mil/ortak-cekirdek/releases/download/yerel-zeka-v1/';
 const MANIFEST_URL = RELEASE + 'paketler.json';
 
 function install(opt) {
   const { app, ipcMain } = opt;
-  const root = opt.dir || path.join(app.getPath('userData'), 'yerel-zeka');
+  const eskiKok = path.join(app.getPath('userData'), 'yerel-zeka');
+  let root = opt.dir;
+  if (!root) { try { root = deposu.alt('yerel-zeka'); } catch (e) { root = eskiKok; } }
   const platKey = process.platform + '-' + process.arch;
   const here = __dirname;
   const REL = opt.releaseUrl || RELEASE, MAN = REL + 'paketler.json';
@@ -109,6 +116,17 @@ function install(opt) {
 
   async function installPacks(names) {
     if (busy) throw new Error('Zaten indiriliyor');
+    let iptalEdildi = false;
+    busy = { cancel: () => { iptalEdildi = true; } };
+    let kil = null;
+    try {
+      kil = deposu.kilit(root, 'indir');
+      if (!kil) { emit({ phase: 'bekliyor' }); kil = await deposu.kilitBekle(root, 'indir', () => iptalEdildi); } // başka program indiriyor: bitince kalanı
+      if (!kil) throw new Error('iptal');
+    } catch (e) { busy = null; throw e; }
+    try { return await installPacks0(names); } finally { busy = null; if (kil) kil.birak(); }
+  }
+  async function installPacks0(names) {
     const m = await loadManifest(); if (!m) throw new Error('Paket listesine ulaşılamadı (internet gerekli)');
     const want = names.includes('runtime') ? names : ['runtime', ...names];
     const st = state(), todo = [];
@@ -118,7 +136,7 @@ function install(opt) {
       if (st.packs[key] && st.packs[key].version === ver && fs.existsSync(path.join(root, key))) continue;
       todo.push({ name: key, files, ver });
     }
-    if (!todo.length) return state();
+    if (!todo.length) { emit({ phase: 'bitti', pct: 100 }); return state(); }
     const total = todo.reduce((s, p) => s + p.files.reduce((a, f) => a + f.size, 0), 0);
     if (todo.some((p) => p.name === 'llm' || p.name === 'mt')) { // disk alanı denetimi
       try { const st2 = fs.statfsSync ? fs.statfsSync(root) : null; if (st2 && st2.bavail * st2.bsize < total * 1.15) throw new Error('Diskte yeterli yer yok: ' + (total * 1.15 / 1073741824).toFixed(1) + ' GB gerekli'); } catch (e) { if (/Diskte/.test(e.message)) throw e; }
@@ -148,12 +166,12 @@ function install(opt) {
         }
         await stopWorker();
         fs.rmSync(dest, { recursive: true, force: true }); fs.renameSync(stage, dest); fs.rmSync(tmp, { recursive: true, force: true });
+        try { fs.writeFileSync(path.join(dest, '.dosyalar.json'), JSON.stringify(deposu.boyutlar(dest))); } catch (e) { /* denetim listesi yazılamadı */ }
         const s = state(); s.packs[p.name] = { version: p.ver, plat: p.name === 'runtime' ? platKey : undefined, bytes: p.files.reduce((a, f) => a + f.size, 0), at: new Date().toISOString() }; saveState(s);
       }
       emit({ phase: 'bitti', pct: 100 });
       return state();
     } catch (e) { emit({ phase: 'hata', error: String(e.message || e) }); throw e; }
-    finally { busy = null; }
   }
 
   function removePack(name) {
@@ -167,6 +185,7 @@ function install(opt) {
     const size = (n) => { const f = packFiles(m, n); return f ? f.reduce((a, x) => a + x.size, 0) : null; };
     return { root, platform: platKey, supported: !!(m && packFiles(m, 'runtime')), busy: !!busy, version: m && m.version,
       packs: Object.fromEntries(['runtime', 'ocr', 'mt', 'llm'].map((n) => [n, { installed: !!s.packs[n], bytes: size(n), variant: m && n === 'llm' ? packKey(m, n) : undefined, update: !!(s.packs[n] && m && packFiles(m, n) && s.packs[n].version !== packVer(m, n)) }])),
+      kok: root, otomatik: (s.settings || {}).otomatik !== false, bekci: bekciDurum,
       ramGB: Math.round(ramGB), ocr: ready(['runtime', 'ocr']), mt: ready(['runtime', 'mt']) || ready(['runtime', 'llm']), llm: ready(['runtime', 'llm']), settings: s.settings || {} };
   }
 
@@ -186,8 +205,88 @@ function install(opt) {
     return new Promise((res, rej) => { pending.set(id, { res, rej }); w.postMessage({ id, op, args }, transfer || []); });
   }
 
+  // ---- Eski klasörlerdeki paketleri depoya al (yeniden indirmeden) ----
+  async function benimse() {
+    if (path.resolve(root) === path.resolve(eskiKok)) return 0;
+    const kil = deposu.kilit(root, 'indir'); if (!kil) return 0; // başka program şu an depoyla çalışıyor; sonraki turda
+    let n = 0;
+    try {
+      let adlar = []; try { adlar = fs.readdirSync(app.getPath('appData')); } catch (e) { /* */ }
+      const kaynaklar = [eskiKok, ...adlar.map((a) => path.join(app.getPath('appData'), a, 'yerel-zeka')).filter((k) => path.resolve(k) !== path.resolve(eskiKok))];
+      for (const kok of kaynaklar) {
+        const d = readJson(path.join(kok, 'durum.json'), null); if (!d || !d.packs) continue;
+        const benim = path.resolve(kok) === path.resolve(eskiKok);
+        for (const [ad, bilgi] of Object.entries(d.packs)) {
+          const kaynak = path.join(kok, ad); if (!fs.existsSync(kaynak)) continue;
+          const s = state();
+          if (s.packs[ad] && fs.existsSync(path.join(root, ad))) { if (benim) fs.rmSync(kaynak, { recursive: true, force: true }); continue; } // depoda zaten var: eski kopya yer kaplamasın
+          try {
+            emit({ phase: 'aktariliyor', pack: ad });
+            await deposu.aktar(kaynak, path.join(root, ad), benim);
+            try { fs.writeFileSync(path.join(root, ad, '.dosyalar.json'), JSON.stringify(deposu.boyutlar(path.join(root, ad)))); } catch (e) { /* */ }
+            const s2 = state(); s2.packs[ad] = Object.assign({}, bilgi, { aktarildi: path.basename(path.dirname(kok)) }); if (!s2.settings && d.settings) s2.settings = d.settings; saveState(s2); n++;
+          } catch (e) { console.error('[yerel-zeka] paket aktarılamadı', ad, e && e.message); }
+        }
+        if (benim) { try { if (!fs.readdirSync(kok).some((x) => !/^(durum\.json|paketler\.json|\.indirilen|\.kurulan-.*)$/.test(x))) fs.rmSync(kok, { recursive: true, force: true }); } catch (e) { /* */ } }
+      }
+    } finally { kil.birak(); }
+    return n;
+  }
+
+  // ---- Hızlı bütünlük denetimi: her paketin dosya listesi (.dosyalar.json) ile boyutlar karşılaştırılır ----
+  function dogrula() {
+    const s = state(); let bozuk = 0;
+    for (const ad of Object.keys(s.packs)) {
+      const d = path.join(root, ad), liste = readJson(path.join(d, '.dosyalar.json'), null);
+      let ok = fs.existsSync(d);
+      if (ok && liste) { for (const [r, b] of Object.entries(liste)) { try { if (fs.statSync(path.join(d, r)).size !== b) { ok = false; break; } } catch (e) { ok = false; break; } } }
+      if (!ok) { delete s.packs[ad]; bozuk++; }
+    }
+    if (bozuk) saveState(s);
+    return bozuk;
+  }
+
+  // ---- Arka plan bekçisi: eksik paketlerin HEPSİNİ kendiliğinden indirir, bitince bildirim ----
+  let bekciDurum = { son: null, sonuc: null }, bekciZaman = null;
+  function eksikler(m) {
+    const s = state();
+    return ['runtime', 'ocr', 'mt', 'llm'].filter((n) => { const f = packFiles(m, n); if (!f) return false; const p = s.packs[n]; return !p || !fs.existsSync(path.join(root, n)) || p.version !== packVer(m, n); });
+  }
+  function bildir(baslik, govde) {
+    try { const { Notification } = require('electron'); if (Notification.isSupported()) new Notification({ title: baslik, body: govde, silent: false }).show(); } catch (e) { /* */ }
+  }
+  function dil() { try { const l = String(app.getLocale() || 'tr').slice(0, 2); return ['tr', 'en', 'ar'].includes(l) ? l : 'tr'; } catch (e) { return 'tr'; } }
+  const MET = {
+    tr: { hazir: 'Çevrimdışı paketler hazır', govde: (n, k) => n + ' paket kuruldu. Konum: ' + k, onar: (n) => n + ' bozuk/eksik paket yeniden indirildi.' },
+    en: { hazir: 'Offline packs ready', govde: (n, k) => n + ' pack(s) installed. Location: ' + k, onar: (n) => n + ' damaged/missing pack(s) were downloaded again.' },
+    ar: { hazir: 'الحزم غير المتصلة جاهزة', govde: (n, k) => 'تم تثبيت ' + n + ' حزمة. الموقع: ' + k, onar: (n) => 'أُعيد تنزيل ' + n + ' حزمة تالفة أو ناقصة.' },
+  };
+  function bekciPlanla(ms) { clearTimeout(bekciZaman); bekciZaman = setTimeout(bekci, ms); if (bekciZaman.unref) bekciZaman.unref(); }
+  async function bekci() {
+    bekciDurum.son = new Date().toISOString();
+    try {
+      await benimse();
+      const bozuk = dogrula();
+      if ((state().settings || {}).otomatik === false) { bekciDurum.sonuc = 'kapali'; return bekciPlanla(6 * 3600e3); }
+      const m = await loadManifest();
+      if (!m || !packFiles(m, 'runtime')) { bekciDurum.sonuc = 'paket-listesi-yok'; return bekciPlanla(10 * 60e3); }
+      const eks = eksikler(m);
+      if (!eks.length) { bekciDurum.sonuc = 'tamam'; return bekciPlanla(6 * 3600e3); }
+      if (busy) return bekciPlanla(10 * 60e3);
+      const once = Object.keys(state().packs).length;
+      await installPacks(eks.filter((n) => n !== 'runtime'));
+      const kurulan = Math.max(eks.length, Object.keys(state().packs).length - once), t = MET[dil()];
+      bildir(t.hazir, bozuk ? t.onar(bozuk) : t.govde(kurulan, root));
+      bekciDurum.sonuc = 'indirildi';
+      bekciPlanla(6 * 3600e3);
+    } catch (e) {
+      bekciDurum.sonuc = 'hata: ' + String(e && e.message || e);
+      bekciPlanla(10 * 60e3); // internet yok / kesildi: 10 dk sonra kaldığı yerden
+    }
+  }
+
   const api = {
-    status, installPacks, removePack, cancel: () => { if (busy) busy.cancel(); return true; },
+    status, installPacks, bekci, removePack, cancel: () => { if (busy) busy.cancel(); return true; },
     async ocr(a) { if (!ready(['runtime', 'ocr'])) throw new Error('OCR paketi kurulu değil'); return call('ocr', a); },
     async translate(a) {
       if (!ready(['runtime', 'mt']) && !ready(['runtime', 'llm'])) throw new Error('Çeviri paketi kurulu değil');
@@ -198,10 +297,11 @@ function install(opt) {
       if (memo && memoFor !== w) { a.memory = memo; memoFor = w; } else delete a.memory;
       return call('translate', a);
     },
-    setSettings(x) { const s = state(); s.settings = Object.assign({}, s.settings || {}, x || {}); saveState(s); return stopWorker().then(status); },
+    setSettings(x) { const s = state(); s.settings = Object.assign({}, s.settings || {}, x || {}); saveState(s); if (x && x.otomatik === true) bekciPlanla(1000); return stopWorker().then(status); },
   };
 
   const manifestP = loadManifest();
+  if (opt.bekci !== false) bekciPlanla(20000);
   ipcMain.handle('fcyz:durum', async (e) => { listeners.add(e.sender); if (!manifest) await manifestP.catch(() => {}); return status(); });
   ipcMain.handle('fcyz:kur', (e, names) => { listeners.add(e.sender); return installPacks(Array.isArray(names) ? names : [names]); });
   ipcMain.handle('fcyz:iptal', () => api.cancel());

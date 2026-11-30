@@ -10,7 +10,9 @@
 | `mt` | **NLLB-200** (Meta) 600M, tam duyarlık fp32 — hızlı yedek | ~3,4 GB |
 
 Paketler `yerel-zeka-v1` ön sürümünde (CI: `.github/workflows/yerel-zeka.yml` hazırlar, uçtan uca dener, yükler).
-Uygulama paketi kullanıcı veri klasörüne (`<userData>/yerel-zeka`) bir kez indirir: program güncellemeleri etkilemez.
+Paketler **ortak depoya** iner (`fc-paket-deposu.js`): sistem dışı sabit diskte `X:\ClaudeCevrimdisiPaketler\yerel-zeka` (ör. `D:`), yoksa `%LOCALAPPDATA%\ClaudeCevrimdisiPaketler`. Konum `%APPDATA%\FalconCekirdek\paket-deposu.json`'da; bütün programlar aynı dosyaları kullanır, iki kez yer kaplamaz. Eski `<userData>/yerel-zeka` klasörlerindeki paketler yeniden indirilmeden depoya alınır. Klasör başka bilgisayara taşınırsa (aynı adla herhangi bir sabit diskte) bulunur, hiçbir şey yeniden inmez.
+
+**Arka plan bekçisi** (Ayarlar'dan kapatılabilir, `otomatik`): açılıştan ~20 sn sonra eski paketleri depoya alır, dosya listesiyle (`.dosyalar.json`) bütünlük denetler, eksik/bozuk/eski paketlerin hepsini (runtime, ocr, mt, llm) indirir; internet yoksa 10 dk'da bir, sonra 6 saatte bir denetler; bitince Windows bildirimi. Aynı anda iki program aynı paketi indirmez (kilit).
 İndirme penceresinde yüzde, inen/toplam MB, kalan MB, hız ve süre görünür; yarıda kalan indirme kaldığı yerden sürer; SHA-256 doğrulanır.
 
 ## Ölçüm (temiz baskı, karakter hata oranı)
