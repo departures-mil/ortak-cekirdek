@@ -31,10 +31,19 @@
       });
     });
   }
-  var get = function (store, k) { return tx(store, 'readonly', function (s) { return s.get(k); }); };
-  var put = function (store, k, v) { return tx(store, 'readwrite', function (s) { s.put(v, k); }); };
-  var del = function (store, k) { return tx(store, 'readwrite', function (s) { s.delete(k); }); };
-  var keys = function (store) { return tx(store, 'readonly', function (s) { return s.getAllKeys(); }); };
+  /* Ortak telefon deposu (fc-ortak-depo-telefon.js, köprü + izin varsa): paket parçaları ve "kurulu paket" kaydı bütün APK'larda ortak;
+     yoksa her şey eskisi gibi uygulamanın kendi IndexedDB'sinde. */
+  var ORTAK = function () { return window.FCYZ_PARCA || null; };
+  var idbGet = function (store, k) { return tx(store, 'readonly', function (s) { return s.get(k); }); };
+  var idbPut = function (store, k, v) { return tx(store, 'readwrite', function (s) { s.put(v, k); }); };
+  var get = function (store, k) { return store === 'parca' && ORTAK() ? ORTAK().get(k) : idbGet(store, k); };
+  var put = function (store, k, v) {
+    if (store === 'parca' && ORTAK()) return ORTAK().put(k, v);
+    if (store === 'meta' && k === 'durum' && ORTAK()) { ORTAK().durumYaz(v && v.packs); return idbPut(store, k, { packs: {}, settings: (v && v.settings) || {} }); }
+    return idbPut(store, k, v);
+  };
+  var del = function (store, k) { return store === 'parca' && ORTAK() ? ORTAK().del(k) : tx(store, 'readwrite', function (s) { s.delete(k); }); };
+  var keys = function (store) { return store === 'parca' && ORTAK() ? ORTAK().keys() : tx(store, 'readonly', function (s) { return s.getAllKeys(); }); };
 
   /* ---------- ağ ---------- */
   function fetchAny(rel, opts) {
@@ -54,7 +63,13 @@
 
   /* ---------- durum ---------- */
   function emit(ev) { listeners.slice().forEach(function (f) { try { f(ev); } catch (e) {} }); }
-  function state() { return get('meta', 'durum').then(function (s) { return s || { packs: {}, settings: {} }; }); }
+  function state() {
+    return idbGet('meta', 'durum').then(function (s) {
+      s = s || { packs: {}, settings: {} };
+      if (ORTAK()) s = { packs: ORTAK().durumOku() || {}, settings: s.settings || {} }; // kurulu paketler ortak, ayarlar uygulamaya özel
+      return s;
+    });
+  }
   function status() {
     return Promise.all([state(), manifest ? manifest : loadManifest()]).then(function (r) {
       var s = r[0], m = r[1], P = {};
