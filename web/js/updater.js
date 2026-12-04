@@ -25,8 +25,24 @@
     if (!x.pre) return 1; if (!y.pre) return -1;
     return x.pre < y.pre ? -1 : 1;
   }
-  function assetUrl(o, version, file) { return 'https://github.com/' + (o.owner || OWNER) + '/' + o.repo + '/releases/download/v' + version + '/' + encodeURIComponent(file); }
-  function manifestUrl(o) { return o.manifestUrl || 'https://github.com/' + (o.owner || OWNER) + '/' + o.repo + '/releases/latest/download/latest.json'; }
+  function legacyAssetUrl(o, version, file) { return 'https://github.com/' + (o.owner || OWNER) + '/' + o.repo + '/releases/download/v' + version + '/' + encodeURIComponent(file); }
+  function assetUrl(o, version, file, asset) {
+    if (asset && typeof asset.url === 'string') {
+      var url;
+      try { url = new URL(asset.url); }
+      catch (_) { throw Object.assign(new Error('BAD_ASSET_URL'), { code: 'BAD_ASSET_URL' }); }
+      var pathPrefix = '/' + OWNER + '/uygulama-guncellemeleri/releases/download/' + encodeURIComponent(o.app || o.repo) + '-v';
+      var pathSuffix = url.pathname.slice(pathPrefix.length);
+      if (url.protocol !== 'https:' || url.origin !== 'https://github.com' || url.username || url.password || url.search || url.hash ||
+          !url.pathname.startsWith(pathPrefix) || !/^\d+\.\d+\.\d+\/[^/]+$/.test(pathSuffix)) {
+        throw Object.assign(new Error('BAD_ASSET_URL'), { code: 'BAD_ASSET_URL' });
+      }
+      return url.href;
+    }
+    return legacyAssetUrl(o, version, file);
+  }
+  function legacyManifestUrl(o) { return 'https://github.com/' + (o.owner || OWNER) + '/' + o.repo + '/releases/latest/download/latest.json'; }
+  function manifestUrl(o) { return o.manifestUrl || 'https://raw.githubusercontent.com/' + OWNER + '/uygulama-guncellemeleri/main/feeds/' + encodeURIComponent(o.app || o.repo) + '/latest.json'; }
   function goodAsset(a) { return a && typeof a.file === 'string' && a.file && /^[0-9a-f]{64}$/i.test(a.sha256 || '') && +a.size > 0; }
 
   /** Manifestten ne indirileceğini seçer. Döner: null (güncel) ya da {version, notes, channel, mode:'patch'|'full', file, size, sha256, url, full:{...}} */
@@ -38,11 +54,11 @@
     if (belowMin && o.setupChannel && goodAsset(assets[o.setupChannel])) ch = o.setupChannel;
     var a = assets[ch];
     if (!goodAsset(a)) throw Object.assign(new Error('NO_CHANNEL'), { code: 'NO_CHANNEL', channel: ch });
-    var full = { file: a.file, size: +a.size, sha256: a.sha256.toLowerCase(), url: assetUrl(o, man.version, a.file) };
+    var full = { file: a.file, size: +a.size, sha256: a.sha256.toLowerCase(), url: assetUrl(o, man.version, a.file, a) };
     var p = !belowMin && a.patches && a.patches[normVer(o.version)];
     var r = { version: normVer(man.version), notes: man.notes || {}, published: man.published || '', channel: ch, belowMin: belowMin, full: full, targetSha256: full.sha256, targetSize: full.size };
     if (goodAsset(p) && +p.size < full.size) {
-      r.mode = 'patch'; r.file = p.file; r.size = +p.size; r.sha256 = p.sha256.toLowerCase(); r.url = assetUrl(o, man.version, p.file);
+      r.mode = 'patch'; r.file = p.file; r.size = +p.size; r.sha256 = p.sha256.toLowerCase(); r.url = assetUrl(o, man.version, p.file, p);
     } else { r.mode = 'full'; r.file = full.file; r.size = full.size; r.sha256 = full.sha256; r.url = full.url; }
     return r;
   }
@@ -75,8 +91,7 @@
     }
     return FC.progress.download(url, { total: o.total, onProgress: o.onProgress, fetch: fetchFn() });
   }
-  async function loadManifest() {
-    var o = opts(), url = manifestUrl(o);
+  async function loadManifestAt(url) {
     if (!cfg.fetch && host().net && host().net.download) {
       /* Kabuk indirmesinde de 404 (henüz yayın yok) "güncel" sayılır. Electron IPC hata kodunu iletide taşır
          ("Error invoking remote method 'fc:net:download': Error: HTTP_404"); kod iletiden çıkarılır. */
@@ -95,6 +110,12 @@
     if (r.status === 404) return null;   // henüz yayın yok
     if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { code: 'HTTP_' + r.status });
     return r.json();
+  }
+  async function loadManifest() {
+    var o = opts(), centralUrl = manifestUrl(o);
+    var manifest = await loadManifestAt(centralUrl);
+    if (manifest || o.manifestUrl) return manifest;
+    return loadManifestAt(legacyManifestUrl(o));
   }
 
   /** Denetle. {silent:true} arka plan denetimi: hata kullanıcıya gösterilmez. */

@@ -13,6 +13,16 @@ test('semver karşılaştırma', () => {
   assert.strictEqual(U.cmp('2.0.0', '10.0.0'), -1);
   assert.throws(() => U.cmp('1.2', '1.2.0'));
 });
+test('plan: central manifest uses only validated central release asset URLs', () => {
+  const m = manifest();
+  m.assets.android.url = 'https://github.com/departures-mil/uygulama-guncellemeleri/releases/download/demo-v1.57.0/Demo-1.57.0.apk';
+  const p = U.plan(m, Object.assign({}, O, { version: '1.0.0', channel: 'android' }));
+  assert.strictEqual(p.url, m.assets.android.url);
+  m.assets.android.url = 'https://attacker.example/file.apk';
+  assert.throws(() => U.plan(m, Object.assign({}, O, { version: '1.0.0', channel: 'android' })), /BAD_ASSET_URL/);
+  m.assets.android.url = 'https://github.com/departures-mil/uygulama-guncellemeleri/releases/download/other-app-v1.57.0/Demo-1.57.0.apk';
+  assert.throws(() => U.plan(m, Object.assign({}, O, { version: '1.0.0', channel: 'android' })), /BAD_ASSET_URL/);
+});
 
 const FULL = Buffer.from('tam-dosya-icerigi-'.repeat(50));
 const PATCH = Buffer.from('yama');
@@ -94,7 +104,8 @@ test('run: yama → doğrulama → applyPatch; not önbelleğe alınır', async 
   const { r, calls, log, states } = await runWith({ 'latest.json': JSON.stringify(m), 'Demo-app.patch-from-1.56.0.bin': PATCH, 'Demo-1.57.0-app.asar': FULL });
   assert.strictEqual(r, 'patch');
   assert.strictEqual(calls.length, 1); assert.strictEqual(calls[0][0], 'patch'); assert.strictEqual(calls[0][2].targetSha256, H(FULL));
-  assert.ok(log[0].endsWith('/releases/latest/download/latest.json'));
+  assert.ok(log[0].endsWith('/feeds/demo/latest.json'));
+  assert.strictEqual(log.filter((url) => url.endsWith('/latest.json')).length, 1, 'central manifest succeeds without a legacy request');
   assert.ok(!log.some((u) => u.endsWith('.asar')), 'tam dosya indirilmemeli');
   assert.deepStrictEqual(FC.storage.get('whatsnew.pending'), { version: '1.57.0', notes: m.notes });
   for (const s of ['checking', 'available', 'downloading', 'verifying', 'installing', 'restarting']) assert.ok(states.includes(s), s);
@@ -111,9 +122,12 @@ test('run: yamanın SHA-256 tutmazsa tam dosya; tam da tutmazsa hata', async () 
 });
 test('check: yayın yoksa (404) güncel sayılır', async () => {
   U._reset(); fakeHost({});
-  U.start({ repo: 'demo', version: '1.0.0', autoCheck: false, fetch: mockFetch({}) });
+  const log = [];
+  U.start({ repo: 'demo', version: '1.0.0', autoCheck: false, fetch: mockFetch({}, log) });
   assert.strictEqual(await U.check(), null);
   assert.strictEqual(U.state().status, 'none');
+  assert.ok(log.some((url) => url.endsWith('/feeds/demo/latest.json')));
+  assert.ok(log.some((url) => url.endsWith('/releases/latest/download/latest.json')));
 });
 test('sha256 (WebCrypto)', async () => {
   assert.strictEqual(await U.sha256(new Uint8Array(Buffer.from('abc'))), H(Buffer.from('abc')));
