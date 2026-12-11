@@ -30,8 +30,9 @@ prep() { # $1 sürüm
 # v1.0.0: latest.json olmayan eski (legacy) release, yalnızca app.asar
 build 1.0.0; mkdir -p "$W/root/v1.0.0"; cp "$W/in/1.0.0/resources/app.asar" "$W/root/v1.0.0/app.asar"
 for v in 1.1.0 1.2.0 1.3.0 1.4.0 1.5.0; do build $v; prep $v > "$W/log-$v.txt"; publish $v; done
-# v1.5.1-rc ön sürüm: yok sayılmalı
-mkdir -p "$W/root/v1.6.0"; touch "$W/root/v1.6.0/prerelease"
+# Ön sürümler, başka etiketler ve hedeften yeni sürümler yama tabanlarını azaltmamalı.
+for v in v1.5.91 v1.5.92 v1.5.93; do mkdir -p "$W/root/$v"; touch "$W/root/$v/prerelease"; done
+mkdir -p "$W/root/v1.6.0" "$W/root/v1.9.0" "$W/root/v1.8.0-beta"
 # v1.4.0'ın app.asar'ını boz -> sha uyuşmazlığı -> o yama atlanmalı (release devam)
 printf 'X' >> "$W/root/v1.4.0/TestApp-1.4.0-win-app.asar"
 build 1.6.0; prep 1.6.0 | tee "$W/log-final.txt" | sed 's/^/    | /'

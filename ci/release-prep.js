@@ -231,9 +231,11 @@ function extendManifest(manifest) {
 function previousReleases() {
   let list;
   try {
-    // yeni release henüz yok; yeniden çalıştırmaya karşı PATCH_COUNT+1 alıp kendi etiketimizi eleriz
-    list = JSON.parse(gh(['release', 'list', '--repo', REPO, '--limit', String(PATCH_COUNT + 1),
-      '--exclude-drafts', '--json', 'tagName,isPrerelease']));
+    // Liste yayın tarihine göre gelir. Sürüm dışı etiketler ve daha yeni
+    // sürümler (ör. eski bir sürüm yeniden derlenirken) tabanları tüketmesin.
+    const scanLimit = Math.max(30, PATCH_COUNT + 1);
+    list = JSON.parse(gh(['release', 'list', '--repo', REPO, '--limit', String(scanLimit),
+      '--exclude-drafts', '--exclude-pre-releases', '--json', 'tagName,isPrerelease']));
   } catch (e) {
     warn('release listesi alınamadı, yama üretilmeyecek: ' + e.message);
     return [];

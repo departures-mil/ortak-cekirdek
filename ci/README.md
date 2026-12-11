@@ -8,7 +8,7 @@ GitHub Actions iş akışıdır** (`on: workflow_call`). Yaptıkları:
 2. Derleme artifact'larını indirir (`artifact_pattern`, varsayılan `release-*`, hepsi tek klasörde birleşir).
 3. `fcdelta.js` + `release-prep.js` dosyalarını `departures-mil/ortak-cekirdek` deposundan,
    `core_ref` ref'inde alır.
-4. `gh release list --limit 6` ile önceki 5 sürümü bulur, her birinin `latest.json`'unu ve ilgili
+4. Kararlı yayınları tarar ve hedef sürümden eski en yakın 5 sürümü seçer. Her birinin `latest.json`'unu ve ilgili
    kanal dosyasını `gh release download` ile indirir (SHA-256'sı manifestle doğrulanır), sonra
    `fcdelta make` + `fcdelta verify` çalıştırır. Doğrulanamayan yama atılır, tam dosyanın
    %70'inden büyük yama atılır. **Yama hatası release'i hiçbir zaman durdurmaz** (yalnızca uyarı).
@@ -201,6 +201,6 @@ yükler; varsayılan `artifact_pattern: release-*` ikisini tek klasörde birleş
   `app.asar.new` olarak yazıp yeniden başlatmada değiştirin.
 - **Android**: tüm sürümler aynı anahtarla imzalanmalı. Bkz. `delta/java/ApkUpdater-notes.md`.
 - İlk release'te (önceki sürüm yok) yalnızca tam dosyalar + `latest.json` yüklenir.
-- Ön sürümler (prerelease) ve taslaklar yama kaynağı olarak kullanılmaz; `--limit 6` listesinde
-  ön sürüm varsa o kadar az yama üretilir.
+- Taslaklar ve ön sürümler GitHub listesinden dışlanır. Son 30 kararlı yayın (ya da
+  `patch_count` daha büyükse `patch_count + 1`) içinde standart sürüm etiketleri taranır.
 - Yerel test: `ci/test/run.sh` (sahte `gh` ile uçtan uca; ağ gerekmez).
