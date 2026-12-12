@@ -147,3 +147,9 @@ Android: `AndroidBridge.notify(title, body)` eklenirse öneriler sistem bildirim
 - Bulut ve yapay zeka kullanmayan uygulamalar: `FC.usage.card({firebase:false, ai:false})` — kart "sınırlı hizmet yok" yazar.
 - Klasik şema kaydederken `--active-1` yarı saydam bir vurgu rengi olmalı (`.lang-btn.active` zemini); aksi halde etkin dil metni görünmez.
 - Uygulama `init`'i DOMContentLoaded'da çalışmalı; `productName`/`name` asla değiştirilmemeli (veri klasörü ve localStorage bunlara bağlı).
+
+## Ortak belge okuma modelleri
+
+`FC.aiModels.document.online.candidates(available)` Gemini belge okuma sırasını verir. `available`, hesabın `generateContent` destekli model kimlikleridir. API anahtarı ve çağrı uygulamaya aittir.
+
+`FC.aiModels.document.offline.options("android")` veya `offline.options("electron")`, ortak PP-OCRv5 paketine verilecek dil ve kalite seçeneklerini döndürür. Belge okuyan uygulamalar bu seçenekleri `FCYZ.ocr()` ile kullanabilir. Tesseract, OCR paketi hazır olmadığında uygulamanın yedek okuyucusudur.
