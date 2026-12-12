@@ -91,16 +91,20 @@
             pbox.el.querySelector('.update-detail').textContent = T('fc.update.press') + ' · ' + FC.progress.mb(p.size) + (p.mode === 'patch' ? ' · ' + T('fc.update.patchMode') : '');
             floatBtns.appendChild(el('button.btn.small.primary', { type: 'button', html: icon('download') + ui.esc(T('fc.update')), onclick: function () { FC.updater.run().catch(function () {}); } }));
           } else if (s === 'none') { pbox.busy(T('fc.update.none', { v: us.current })); pbox.el.querySelector('.update-bar').hidden = true; }
-          else if (s === 'error' || us.error) { pbox.busy(FC.updater.errorText(us.error)); pbox.el.querySelector('.update-bar').hidden = true; floatBtns.appendChild(el('button.btn.small', { type: 'button', text: T('fc.retry'), onclick: function () { FC.updater.check(); } })); }
+          else if (s === 'error' || us.error) { pbox.busy(FC.updater.errorText(us.error)); pbox.el.querySelector('.update-bar').hidden = true; floatBtns.appendChild(el('button.btn.small', { type: 'button', text: T('fc.retry'), onclick: updateNow })); }
           if (s !== 'checking' && s !== 'available') { clearTimeout(hideT); hideT = setTimeout(function () { showResult = false; float.hidden = true; }, 5000); }
         } else float.hidden = true;
         var bb = pbox.el.querySelector('.update-bar'); if (bb && (busy(s) || s === 'checking')) bb.hidden = false;
       }
-      ub.addEventListener('click', function () {
-        if (us.status === 'available' || us.status === 'ready') { showResult = false; FC.updater.run().catch(function () { showResult = true; drawUpdate(); }); }
-        else if (us.bg) { showResult = true; drawUpdate(); }   // arka plandaki indirmenin ilerlemesini göster
-        else { showResult = true; FC.updater.check(); drawUpdate(); }
-      });
+      function updateNow() {
+        clearTimeout(hideT);
+        showResult = true;
+        if (!us.bg && !busy(us.status) && us.status !== 'checking') {
+          FC.updater.run().catch(function () { showResult = true; drawUpdate(); });
+        }
+        drawUpdate();
+      }
+      ub.addEventListener('click', updateNow);
       g.document.addEventListener('mousedown', function (e) { if (showResult && !wrap.contains(e.target)) { showResult = false; drawUpdate(); } });
       FC.updater.subscribe(function (s) { us = s; drawUpdate(); });
       redraws.push(drawUpdate);
