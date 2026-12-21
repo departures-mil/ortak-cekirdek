@@ -35,7 +35,9 @@ Asset URL: `https://github.com/departures-mil/<repo>/releases/download/v<version
 - CI son 5 sürümün her biri için `patch-from-X.Y.Z` üretir, yamayı CI içinde uygulayıp sonucun SHA-256'sının tam dosyayla aynı olduğunu doğrular.
 - Yama tam dosyanın %70'inden büyükse yayınlanmaz.
 - Format: DesktopDuzenSabitleyici `DDSD1` formatının dilden bağımsız sürümü `FCD1` (bkz. delta/FORMAT.md). Kaynak ve hedef uzunluk+SHA-256 başlıkta.
-- İstemci: önce kendi sürümüne ait yamayı indirir, kurulu dosyaya uygular, SHA-256 ile doğrular; yama yoksa ya da hata olursa otomatik tam dosyaya geçer.
+- Güncelle düğmesi denetimi, indirmeyi ve kurulum isteğini tek tıkta başlatır. Kurulum, uygulamanın paketleyicisi veya işletim sisteminin yerel yükleyicisi üzerinden yürütülür.
+- İstemci, yayımlanan boyut ve SHA-256 ile eşleşen yerel paketi yeniden kullanır. Ağ aktarımı gerekiyorsa önce kurulu sürüme uygun yamayı dener. Sunucu bayt aralıklarını destekliyorsa yarım indirmeyi kaldığı yerden tamamlar. Yama uygulanamazsa doğrulanmış tam paketi kullanır.
+- Yerel kurulum desteğinin bulunmadığı bir ortamda güncelleme durumu uygulama içinde gösterilir. Yayın veya indirme sayfasına otomatik yönlendirme yapılmaz.
 - Android: kurulu APK (`applicationInfo.sourceDir`) + yama → yeni APK → kurulum.
 
 ## İndirme göstergesi

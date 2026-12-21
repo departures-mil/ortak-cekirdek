@@ -12,7 +12,7 @@ Arapçada QApplication RTL olduğu için sıra kendiliğinden aynalanır. Üst �
 from PySide6.QtCore import QObject, QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea,
-                               QSizeGrip, QStackedWidget, QVBoxLayout, QWidget, QSizePolicy)
+                               QMessageBox, QSizeGrip, QStackedWidget, QVBoxLayout, QWidget, QSizePolicy)
 
 from . import i18n, style, icons
 from .i18n import t
@@ -247,6 +247,8 @@ class TopBar(QFrame):
             self._hide_t.setSingleShot(True)
             self._hide_t.timeout.connect(self._auto_hide)
             self.upd_btn.clicked.connect(self._upd_click)
+            self._prompted_versions = set()
+            self._update_prompt = None
             update.state_changed.connect(lambda s: self._draw_update())
             self._redraws.append(self._draw_update)
         if theme:
@@ -363,18 +365,44 @@ class TopBar(QFrame):
         return s in ('downloading', 'verifying', 'installing', 'restarting')
 
     def _upd_click(self):
-        st = self.ctl.state
-        if st['status'] in ('available', 'ready'):
-            self.show_result = False
-            self.ctl.run()
-        else:
-            self.show_result = True
-            self.ctl.check()
+        self._hide_t.stop()
+        self.show_result = True
+        self.ctl.run()
         self._draw_update()
 
     def _auto_hide(self):
         self.show_result = False
         self.float.hide()
+
+    def _prompt_update(self):
+        state = self.ctl.state
+        plan = state.get('plan')
+        if not self.isVisible() or not plan or state['status'] not in ('available', 'ready'):
+            return
+        version = plan['version']
+        if version in self._prompted_versions:
+            return
+        self._prompted_versions.add(version)
+        if self._update_prompt:
+            self._update_prompt.close()
+        dialog = QMessageBox(self.window())
+        dialog.setWindowTitle(t('fc.update'))
+        dialog.setText(t('fc.update.avail', {'v': version}))
+        apply = dialog.addButton(t('fc.ann.update'), QMessageBox.ButtonRole.AcceptRole)
+        dialog.addButton(t('fc.update.later'), QMessageBox.ButtonRole.RejectRole)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        def finished(_result):
+            self._update_prompt = None
+            if dialog.clickedButton() is apply:
+                self.ctl.run()
+        dialog.finished.connect(finished)
+        self._update_prompt = dialog
+        dialog.open()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if getattr(self, 'ctl', None):
+            QTimer.singleShot(0, self._prompt_update)
 
     def _draw_update(self):
         us = self.ctl.state
@@ -382,9 +410,13 @@ class TopBar(QFrame):
         b, fl, box = self.upd_btn, self.float, self.float.box
         bg = bool(us.get('bg')) and not self.show_result and (self._busy(s) or s == 'queued')   # arka plan indirmesi: rahatsız etme
         av = s in ('available', 'ready')
+        if av and p:
+            self._prompt_update()
+        elif self._update_prompt and s in ('none', 'done'):
+            self._update_prompt.close()
         cls(b, 'btn small top-act update-act' + (' avail' if av else '') + (' busy' if (self._busy(s) and not bg) or s == 'checking' else ''))
         b.setEnabled(not self._busy(s) or bool(us.get('bg')))
-        b.setText(t('fc.update'))
+        b.setText(t('fc.update.avail', {'v': p['version']}) if av and p else t('fc.update'))
         icons.set_icon(b, 'sync' if s == 'checking' else 'download', 'accent' if av else 'text', 14)
         tip = t('fc.update.ready', {'v': p['version']}) if s == 'ready' and p else t('fc.update.avail', {'v': p['version']}) if s == 'available' and p else t('fc.update.none', {'v': us.get('current')}) if s == 'none' else t('fc.update.check')
         b.setToolTip(tip)
@@ -430,7 +462,7 @@ class TopBar(QFrame):
             elif s == 'error' or us.get('error'):
                 box.busy(self.ctl.error_text(us.get('error')))
                 box.bar.hide()
-                fl.add_button(button(t('fc.retry'), 'btn small', slot=lambda: self.ctl.check()))
+                fl.add_button(button(t('fc.retry'), 'btn small', slot=self._upd_click))
             if s not in ('checking', 'available'):
                 self._hide_t.start(5000)
         fl.setVisible(show)

@@ -12,6 +12,8 @@
   var FC = g.FC = g.FC || {};
   function T(k, v) { return FC.t(k, v); }
 
+  var promptedVersions = new Set();
+  var openUpdatePrompt = null;
   function mount(parent, o) {
     o = o || {};
     var ui = FC.ui, el = ui.el, icon = ui.icon, h = FC.host;
@@ -60,10 +62,28 @@
       function busy(s) { return ['downloading', 'verifying', 'installing', 'restarting'].indexOf(s) >= 0; }
       function drawUpdate() {
         var s = us.status, p = us.plan;
+        var available = p && (s === 'available' || s === 'ready');
+        if (available && !promptedVersions.has(p.version) && document.body) {
+          promptedVersions.add(p.version);
+          if (openUpdatePrompt) openUpdatePrompt.close();
+          openUpdatePrompt = ui.modal({
+            title: T('fc.update.avail', { v: p.version }),
+            dismiss: false,
+            buttons: [
+              { label: T('fc.update.later') },
+              { label: T('fc.ann.update'), cls: 'primary', onClick: function () {
+                FC.updater.run().catch(drawUpdate);
+              } }
+            ],
+            onClose: function () { openUpdatePrompt = null; }
+          });
+        } else if (openUpdatePrompt && (s === 'done' || s === 'none')) {
+          openUpdatePrompt.close();
+        }
         var bgBusy = us.bg && !showResult && (busy(s) || s === 'queued');   // arka planda indiriliyor: kullanıcıyı rahatsız etme
         ub.className = 'btn small top-act update-act' + (s === 'available' || s === 'ready' ? ' avail' : '') + ((busy(s) && !bgBusy) || s === 'checking' ? ' busy' : '');
         ub.disabled = busy(s) && !us.bg;
-        ub.innerHTML = icon(s === 'checking' ? 'sync' : 'download', s === 'checking' ? 'fc-spin' : '') + '<span class="top-act-label">' + ui.esc(T('fc.update')) + '</span>' + (s === 'available' || s === 'ready' ? '<span class="update-dot"></span>' : '');
+        ub.innerHTML = icon(s === 'checking' ? 'sync' : 'download', s === 'checking' ? 'fc-spin' : '') + '<span class="top-act-label">' + ui.esc(available ? T('fc.update.avail', { v: p.version }) : T('fc.update')) + '</span>' + (s === 'available' || s === 'ready' ? '<span class="update-dot"></span>' : '');
         var tip = s === 'ready' && p ? T('fc.update.ready', { v: p.version }) : s === 'available' && p ? T('fc.update.avail', { v: p.version }) : s === 'none' ? T('fc.update.none', { v: us.current }) : T('fc.update.check');
         ub.title = tip; ub.setAttribute('aria-label', tip);
         floatBtns.innerHTML = '';

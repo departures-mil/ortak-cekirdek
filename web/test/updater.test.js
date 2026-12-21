@@ -114,6 +114,35 @@ test('run: yama uygulanamazsa kendiliğinden tam dosya', async () => {
   const { r, calls } = await runWith({ 'latest.json': JSON.stringify(manifest()), 'Demo-app.patch-from-1.56.0.bin': PATCH, 'Demo-1.57.0-app.asar': FULL }, { patchFails: true });
   assert.strictEqual(r, 'full'); assert.deepStrictEqual(calls.map((c) => c[0]), ['patch', 'full']);
 });
+test('unsupported host reports an in-app error without opening an external page', async () => {
+  U._reset();
+  const previousUI = FC.ui;
+  const opened = [];
+  FC.ui = { openUrl: (url) => opened.push(url) };
+  FC.host = { kind: 'browser', can: {} };
+  try {
+    U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false,
+      fetch: mockFetch({ 'latest.json': JSON.stringify(manifest()) }) });
+    await U.run();
+    assert.strictEqual(U.state().error, 'NOT_PACKAGED');
+    assert.deepStrictEqual(opened, []);
+  } finally { FC.ui = previousUI; }
+});
+test('a verified cached update is installed without requesting its bytes again', async () => {
+  const saved = new Map();
+  global.caches = { open: async () => ({
+    match: async (key) => saved.get(key) && saved.get(key).clone(),
+    put: async (key, response) => saved.set(key, response.clone()),
+    delete: async (key) => saved.delete(key)
+  }) };
+  try {
+    const files = { 'latest.json': JSON.stringify(manifest()), 'Demo-app.patch-from-1.56.0.bin': PATCH };
+    await runWith(files);
+    const { log, r } = await runWith({ 'latest.json': files['latest.json'] });
+    assert.strictEqual(r, 'patch');
+    assert.ok(log.every((url) => url.endsWith('/latest.json')));
+  } finally { delete global.caches; }
+});
 test('run: yamanın SHA-256 tutmazsa tam dosya; tam da tutmazsa hata', async () => {
   let x = await runWith({ 'latest.json': JSON.stringify(manifest()), 'Demo-app.patch-from-1.56.0.bin': 'bozk', 'Demo-1.57.0-app.asar': FULL });
   assert.strictEqual(x.r, 'full'); assert.deepStrictEqual(x.calls.map((c) => c[0]), ['full']);
@@ -211,7 +240,7 @@ test('otomatik: kabuk "hazırla, kapanınca kur" destekliyorsa yeni sürüm soru
     }
   };
   const files = { 'latest.json': JSON.stringify(manifest()), 'Demo-app.patch-from-1.56.0.bin': PATCH, 'Demo-1.57.0-app.asar': FULL };
-  U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false, fetch: mockFetch(files, []) });
+  U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false, autoInstall: true, fetch: mockFetch(files, []) });
   const states = []; U.subscribe((s) => states.push(s.status));
   await U.check({ silent: true });
   for (let i = 0; i < 50 && U.state().status !== 'ready'; i++) await new Promise((r) => setTimeout(r, 10));
@@ -224,7 +253,7 @@ test('otomatik: kabuk "hazırla, kapanınca kur" destekliyorsa yeni sürüm soru
   assert.deepStrictEqual(calls.at(-1), ['apply']);
   // autoInstall:false → eskisi gibi "available"
   U._reset(); calls.length = 0;
-  U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false, autoInstall: false, fetch: mockFetch(files, []) });
+  U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false, fetch: mockFetch(files, []) });
   await U.check({ silent: true });
   assert.strictEqual(U.state().status, 'available'); assert.deepStrictEqual(calls, []);
 });
@@ -233,7 +262,7 @@ test('otomatik: arka plan indirmesi başarısızsa sessizce "available" olur (el
   FC.host = { kind: 'electron', can: { update: true }, version: () => '1.56.0', update: { channel: 'win-app', deferred: true,
     applyPatch: async () => 'staged', installFull: async () => 'staged', applyStaged: async () => 'restarting' } };
   const files = { 'latest.json': JSON.stringify(manifest()), 'Demo-app.patch-from-1.56.0.bin': 'bozk', 'Demo-1.57.0-app.asar': Buffer.alloc(FULL.length) };
-  U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false, fetch: mockFetch(files, []) });
+  U.start({ repo: 'demo', app: 'demo', version: '1.56.0', autoCheck: false, autoInstall: true, fetch: mockFetch(files, []) });
   await U.check({ silent: true });
   for (let i = 0; i < 50 && U.state().status !== 'available'; i++) await new Promise((r) => setTimeout(r, 10));
   assert.strictEqual(U.state().status, 'available'); assert.strictEqual(U.state().error, null);

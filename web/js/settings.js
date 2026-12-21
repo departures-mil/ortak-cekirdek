@@ -18,7 +18,15 @@
       var v = o.version || (FC.host && FC.host.version()) || '';
       c.appendChild(ui.el('p.card-desc', null, [T('fc.settings.version') + ' ', ui.el('span.version-badge', { text: 'v' + v, style: 'margin:0' })]));
       var row = ui.el('div.fc-row');
-      if (FC.updater) row.appendChild(ui.el('button.btn.small', { type: 'button', html: ui.icon('download') + ui.esc(T('fc.update.check')), onclick: function () { FC.updater.check().then(function (p) { FC.ui.toast(p ? T('fc.update.avail', { v: p.version }) : FC.updater.state().error ? FC.updater.errorText(FC.updater.state().error) : T('fc.update.none', { v: v }), p ? 'info' : ''); }); } }));
+      if (FC.updater) row.appendChild(ui.el('button.btn.small', {
+        type: 'button', html: ui.icon('download') + ui.esc(T('fc.update')),
+        onclick: async function () {
+          try { await FC.updater.run(); } catch (_) {}
+          var status = FC.updater.state();
+          if (status.error) FC.ui.toast(FC.updater.errorText(status.error), 'error');
+          else if (status.status === 'none') FC.ui.toast(T('fc.update.none', { v: v }));
+        }
+      }));
       if (FC.whatsnew) row.appendChild(FC.whatsnew.button());
       if (FC.onboarding && o.onboarding !== false) row.appendChild(FC.onboarding.button(o.onboarding || {}));
       c.appendChild(row);

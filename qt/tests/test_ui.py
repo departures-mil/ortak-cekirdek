@@ -109,3 +109,19 @@ def test_announcement_rules():
 def test_version_badge_full_semver(shell):
     win, sh = shell
     assert sh.vbadge.text() == 'v1.0.0'
+
+
+def test_update_prompt_defer_and_reopen(shell, qapp):
+    _, sh = shell
+    bar = sh.topbar
+    ctl = bar.ctl
+    state = dict(ctl.state, status='available', plan={'version': '1.0.1', 'size': 100, 'mode': 'full'})
+    ctl._on_state(state)
+    qapp.processEvents()
+    dialog = bar._update_prompt
+    assert dialog.isVisible() and '1.0.1' in dialog.text()
+    next(b for b in dialog.buttons() if b.text() == 'Daha sonra').click()
+    ctl._on_state(state)
+    assert bar._update_prompt is None and '1.0.1' in bar.upd_btn.text()
+    ctl._on_state(dict(ctl.state, status='none', plan=None))
+    assert '1.0.1' not in bar.upd_btn.text()

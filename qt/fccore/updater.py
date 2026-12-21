@@ -138,6 +138,8 @@ def sha256_file(path):
 def error_text(code, lang=None):
     if code == 'BAD_HASH':
         return i18n.t('fc.update.bad', None, lang)
+    if code == 'NOT_PACKAGED':
+        return i18n.t('fc.update.nativeRequired', None, lang)
     if code == 'OFFLINE':
         return i18n.t('fc.update.offline', None, lang)
     return i18n.t('fc.update.failed', {'e': code}, lang)
@@ -173,7 +175,7 @@ def app_dir():
 class Updater:
     def __init__(self, repo=None, app=None, version='0.0.0', owner=None, channel='win-app', setup_channel='win-setup',
                  manifest_url=None, opener=None, app_dir=None, exe=None, staging=None, can_update=None, keep_base=True,
-                 on_quit=None, open_url=None, spawn=None, setup_args='nsis', setup_relaunch=None, auto_install=True):
+                 on_quit=None, open_url=None, spawn=None, setup_args='nsis', setup_relaunch=None, auto_install=False, allow_network=None, unsupported=None):
         self.cfg = {'repo': repo, 'owner': owner, 'app': app or repo, 'version': norm_ver(version), 'channel': channel,
                     'setupChannel': setup_channel, 'manifestUrl': manifest_url}
         self.opener = opener or default_open
@@ -183,7 +185,8 @@ class Updater:
         self._can = can_update
         self.keep_base = keep_base
         self.on_quit = on_quit
-        self.open_url = open_url
+        self._allow_network = allow_network
+        self.unsupported = unsupported
         self.spawn = spawn or _spawn_detached
         # win-setup: varsayılan 'nsis' (sessiz). None → kurulum exe'si argümansız (görünür) açılır, program kapanır (eski davranış).
         # 'inno' | 'nsis' | [argümanlar] → program kapanınca sessiz kurulum (bekleyerek), sonra program yeniden açılır
@@ -200,6 +203,7 @@ class Updater:
         # program kapanınca (apply_pending) pencere açmadan kurulur. Güncelle düğmesi → hemen kur + yeniden aç.
         self.auto_install = auto_install
         self._pending = None
+        self._install_requested = False
 
     # -------- durum
     def snapshot(self):
@@ -227,6 +231,28 @@ class Updater:
             return bool(self._can)
         return frozen() and sys.platform.startswith('win')
 
+    def _online(self):
+        return self._allow_network is None or bool(self._allow_network())
+
+    def _manifest(self):
+        url = manifest_url(self.cfg)
+        key = 'update.manifest.' + hashlib.sha256(url.encode()).hexdigest()
+        if self._online():
+            try:
+                manifest = self._read_json(url)
+                if manifest is not None:
+                    plan(manifest, self.cfg)
+                    storage.set(key, manifest)
+                    return manifest
+                return None
+            except UpdateError as exc:
+                if exc.code not in ('OFFLINE', 'TIMEOUT') and not exc.code.startswith('HTTP_5'):
+                    raise
+        cached = storage.get(key)
+        if isinstance(cached, dict):
+            return cached
+        raise UpdateError('OFFLINE')
+
     # -------- ağ
     def _read_json(self, url):
         try:
@@ -248,43 +274,238 @@ class Updater:
             except Exception:
                 pass
 
+    # İndirme dayanıklılığı (v1.1.22): 1.1.19/1.1.20'de bazı bilgisayarlarda indirme %0'da kalıyordu. Artık:
+    # bağlanma ayrı iş parçacığında süre sınırlı (DNS dahil), STALL_S sn bayt gelmezse bağlantı koparılıp yeniden
+    # denenir, .part dosyasından Range ile kaldığı yerden devam edilir; her adım staging/updater.log'a yazılır.
+    STALL_S = 30
+    CONNECT_S = 45
+    TRIES = 5
+
+    def log(self, msg):
+        try:
+            os.makedirs(self.staging, exist_ok=True)
+            f = os.path.join(self.staging, 'updater.log')
+            if os.path.isfile(f) and os.path.getsize(f) > 512 * 1024:
+                os.replace(f, f + '.1')
+            with open(f, 'a', encoding='utf-8') as fh:
+                fh.write(time.strftime('%Y-%m-%d %H:%M:%S ') + str(msg) + '\n')
+        except Exception:
+            pass
+
+    def _open_timed(self, url, offset):
+        """opener'ı ayrı iş parçacığında çağırır; CONNECT_S içinde dönmezse UpdateError('TIMEOUT')."""
+        box = {}
+
+        def go():
+            try:
+                if offset:
+                    try:
+                        box['r'] = self.opener(url, headers={'Range': 'bytes=%d-' % offset})
+                    except TypeError:            # başlık almayan (eski/test) açıcı → baştan
+                        box['r'] = self.opener(url)
+                else:
+                    box['r'] = self.opener(url)
+            except BaseException as e:  # noqa: BLE001
+                box['e'] = e
+        th = threading.Thread(target=go, name='fc-update-open', daemon=True)
+        th.start()
+        th.join(self.CONNECT_S)
+        if th.is_alive():
+            def late():                         # geç gelen bağlantıyı kapat
+                th.join()
+                try:
+                    box['r'].close()
+                except Exception:
+                    pass
+            threading.Thread(target=late, daemon=True).start()
+            raise UpdateError('TIMEOUT')
+        if 'e' in box:
+            raise box['e']
+        return box['r']
+
+    @staticmethod
+    def _abort(r):
+        """Takılan okumayı başka iş parçacığından kır: soketi kapat."""
+        try:
+            fp = getattr(r, 'fp', None)
+            raw = getattr(fp, 'raw', None)
+            sock = getattr(raw, '_sock', None)
+            if sock is not None:
+                import socket
+                sock.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        try:
+            r.close()
+        except Exception:
+            pass
+
+    def _reuse(self, item, dest):
+        """Reuse a local copy once its published size and hash match."""
+        total, digest = item['size'], item['sha256']
+        root = os.environ.get('FALCON_UPDATE_DEPOT') or (r'D:\UygulamaDeposu' if sys.platform.startswith('win') else '')
+        planned = self.state.get('plan') or {}
+        candidates = [dest, os.path.join(self.staging, 'base-' + (planned.get('channel') or self.cfg['channel']) + '.zip'),
+                      os.path.join(self.staging, 'base-' + self.cfg['channel'] + '.bin')]
+        if root:
+            for app in dict.fromkeys((self.cfg.get('app'), self.cfg.get('repo'))):
+                version = planned.get('version', '')
+                if re.fullmatch(r'[a-zA-Z0-9_.-]+', app or '') and parse(version):
+                    candidates.append(os.path.join(root, 'GitHub', app, version, _safe_name(item['file'])))
+        for candidate in dict.fromkeys(candidates):
+            try:
+                if os.path.getsize(candidate) != total or sha256_file(candidate)[1] != digest:
+                    continue
+            except OSError:
+                continue
+            if os.path.abspath(candidate) != os.path.abspath(dest):
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                tmp = dest + '.reuse'
+                try:
+                    with open(candidate, 'rb') as src, open(tmp, 'wb') as out:
+                        shutil.copyfileobj(src, out)
+                    if sha256_file(tmp) != (total, digest):
+                        continue
+                    os.replace(tmp, dest)
+                finally:
+                    _rm(tmp)
+            self.log('reuse ' + os.path.basename(dest))
+            return True
+        return False
+
     def download(self, item, dest, mode):
-        """Akışlı indirme + ilerleme + boyut/SHA-256 denetimi. Hata → UpdateError."""
-        self._set(status='downloading', mode=mode, progress={'done': 0, 'total': item['size'], 'pct': 0, 'remaining': item['size'], 'speed': 0, 'finished': False})
-        tr = _progress.tracker(item['size'])
+        """Akışlı indirme + ilerleme + boyut/SHA-256 denetimi + takılma bekçisi + kaldığı yerden devam. Hata → UpdateError."""
+        if self._reuse(item, dest):
+            self._set(status='verifying', mode=mode, progress=None)
+            return dest
+        if not self._online():
+            raise UpdateError('OFFLINE')
+        total = item['size']
+        part = dest + '.part'
         os.makedirs(os.path.dirname(dest), exist_ok=True)
+        meta = part + '.sha'
         h = hashlib.sha256()
         n = 0
-        last = 0
-        r = self.opener(item['url'])
         try:
-            st = getattr(r, 'status', 200)
-            if st and st >= 400:
-                raise UpdateError('HTTP_%d' % st)
-            with open(dest + '.part', 'wb') as f:
-                while True:
-                    b = r.read(256 * 1024)
-                    if not b:
-                        break
-                    f.write(b)
-                    h.update(b)
-                    n += len(b)
-                    if n > item['size']:
-                        raise UpdateError('BAD_HASH')
-                    t = time.monotonic()
-                    if t - last > 0.15:
-                        last = t
-                        self._set(progress=tr.update(n))
-        finally:
+            same = open(meta, encoding='ascii').read().strip() == item['sha256']
+        except OSError:
+            same = False
+        if same and os.path.isfile(part) and 0 < os.path.getsize(part) <= total:
+            with open(part, 'rb') as f:              # aynı dosyanın önceki yarım indirmesi: hash'i sürdür
+                for blk in iter(lambda: f.read(1 << 20), b''):
+                    h.update(blk)
+                    n += len(blk)
+        else:
+            _rm(part)
+        try:
+            with open(meta, 'w', encoding='ascii') as f:
+                f.write(item['sha256'])
+        except OSError:
+            pass
+        st0 = {'n0': n, 'tr': _progress.tracker(max(1, total - n))}
+
+        def prog(k, fin=False):
+            d = st0['tr'].update(k - st0['n0'], fin)   # hız yalnız bu oturumda inen baytlardan
+            return {'done': k, 'total': total, 'pct': min(100, k / total * 100) if total else 0,
+                    'remaining': max(0, total - k), 'speed': d['speed'], 'finished': bool(fin)}
+        self._set(status='downloading', mode=mode, progress=prog(n))
+        self.log('download %s %s size=%d resume=%d url=%s' % (mode, os.path.basename(dest), total, n, item['url']))
+        last_err = None
+        for attempt in range(1, self.TRIES + 1):
+            if n >= total:
+                break
+            if attempt > 1:
+                self._set(retry=attempt)
+                time.sleep(min(10, 2 * attempt))
             try:
-                r.close()
-            except Exception:
-                pass
-        self._set(progress=tr.update(n, True), status='verifying')
-        if n != item['size'] or h.hexdigest() != item['sha256']:
-            _rm(dest + '.part')
+                r = self._open_timed(item['url'], n)
+            except UpdateError as e:
+                last_err = e
+                self.log('  try %d open failed: %s' % (attempt, e.code))
+                if e.code in ('BAD_HOST',) or (e.code.startswith('HTTP_4') and e.code not in ('HTTP_408', 'HTTP_429')):
+                    raise
+                continue
+            st = getattr(r, 'status', 200) or 200
+            if st >= 400:
+                self._abort(r)
+                last_err = UpdateError('HTTP_%d' % st)
+                self.log('  try %d http %d' % (attempt, st))
+                continue
+            if st == 206:
+                headers = getattr(r, 'headers', {})
+                span = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', headers.get('Content-Range', ''))
+                if not span or (int(span[1]), int(span[3])) != (n, total) or not n <= int(span[2]) < total:
+                    self._abort(r)
+                    last_err = UpdateError('BAD_RANGE')
+                    self.log('  mismatched Content-Range, preserving checkpoint')
+                    continue
+            if n and st != 206:                      # sunucu Range'i yok saydı → baştan
+                self.log('  try %d no range support (status %d), restart from 0' % (attempt, st))
+                h = hashlib.sha256()
+                n = 0
+                st0.update(n0=0, tr=_progress.tracker(total))
+            beat = {'t': time.monotonic(), 'stop': False, 'stalled': False}
+
+            def watch():
+                while not beat['stop']:
+                    time.sleep(1)
+                    if not beat['stop'] and time.monotonic() - beat['t'] > self.STALL_S:
+                        beat['stalled'] = True
+                        self._abort(r)
+                        return
+            wd = threading.Thread(target=watch, name='fc-update-watch', daemon=True)
+            wd.start()
+            last = 0
+            try:
+                with open(part, 'ab' if n else 'wb') as f:
+                    while True:
+                        try:
+                            b = r.read(64 * 1024)
+                        except Exception as e:  # noqa: BLE001 — zaman aşımı / kopma / bekçi kesmesi
+                            raise UpdateError('STALLED' if beat['stalled'] else 'OFFLINE', str(e))
+                        if not b:
+                            break
+                        beat['t'] = time.monotonic()
+                        f.write(b)
+                        h.update(b)
+                        n += len(b)
+                        if n > total:
+                            raise UpdateError('BAD_HASH')
+                        t = time.monotonic()
+                        if t - last > 0.15:
+                            last = t
+                            self._set(progress=prog(n))
+                if beat['stalled'] and n < total:
+                    raise UpdateError('STALLED')
+            except UpdateError as e:
+                last_err = e
+                self.log('  try %d stopped at %d/%d: %s' % (attempt, n, total, e.code))
+                if e.code == 'BAD_HASH':
+                    _rm(part)
+                    _rm(meta)
+                    raise
+                continue
+            finally:
+                beat['stop'] = True
+                try:
+                    r.close()
+                except Exception:
+                    pass
+            if n >= total:
+                break
+            last_err = UpdateError('OFFLINE', 'short read')
+            self.log('  try %d short read %d/%d' % (attempt, n, total))
+        self._set(retry=None)
+        if n < total:
+            raise last_err or UpdateError('OFFLINE')
+        self._set(progress=prog(n, True), status='verifying')
+        _rm(meta)
+        if n != total or h.hexdigest() != item['sha256']:
+            self.log('  hash mismatch -> delete part')
+            _rm(part)
             raise UpdateError('BAD_HASH')
-        os.replace(dest + '.part', dest)
+        os.replace(part, dest)
+        self.log('  ok %s' % os.path.basename(dest))
         return dest
 
     # -------- denetle
@@ -300,7 +521,7 @@ class Updater:
         if not silent:
             self._set(status='checking', error=None)
         try:
-            man = self._read_json(manifest_url(self.cfg))
+            man = self._manifest()
             p = plan(man, self.cfg) if man else None
             if p:
                 storage.set('whatsnew.pending', {'version': p['version'], 'notes': p['notes']})
@@ -336,11 +557,18 @@ class Updater:
             self.run(deferred=True)
             if self._pending is not None:
                 self._set(status='ready', progress=None)
+                self._apply_requested()
         except Exception:
             self._pending = None
+            self._install_requested = False
             self._set(status='available', error=None)
         finally:
             self._set(bg=False)
+
+    def _apply_requested(self):
+        if self._install_requested:
+            self._install_requested = False
+            self.run()
 
     def apply_pending(self, relaunch=False):
         """Hazırlanmış güncellemeyi kurar (yardımcı betik program kapanınca çalışır). Program kapanırken (aboutToQuit) çağrılır;
@@ -353,7 +581,7 @@ class Updater:
 
     # -------- tek tuş
     def run(self, deferred=False):
-        """İndir → doğrula → kur. Döner 'patch' | 'full' | 'setup' | 'browser' | None. Hata → UpdateError.
+        """İndir → doğrula → kur. Döner 'patch' | 'full' | 'setup' | 'installed-app' | None. Hata → UpdateError.
         deferred=True → yalnız hazırla (program kapanınca apply_pending kurar). Hazır güncelleme varsa run() onu hemen kurar."""
         if not deferred and self._pending is not None:
             self._set(status='restarting')
@@ -362,6 +590,8 @@ class Updater:
             return 'staged'
         with self._lock:
             if self._running:
+                if not deferred and self.state.get("bg"):
+                    self._install_requested = True
                 return None
             self._running = True
         self._deferred = deferred
@@ -370,14 +600,19 @@ class Updater:
             if not p:
                 return None
             if not self.can_update():
-                self._set(status='available')
-                url = 'https://github.com/%s/%s/releases/latest' % (self.cfg.get('owner') or OWNER, self.cfg['repo'])
-                (self.open_url or _open_url)(url)
-                return 'browser'
+                if self.unsupported:
+                    self.unsupported(p)
+                    self._set(status='none', current=p['version'], plan=None)
+                    return 'installed-app'
+                raise UpdateError('NOT_PACKAGED')
             self._set(error=None, fallback=False, patchError=None)
             storage.set('whatsnew.pending', {'version': p['version'], 'notes': p['notes']})
             os.makedirs(self.staging, exist_ok=True)
             try:
+                dest = os.path.join(self.staging, _safe_name(p['full']['file']))
+                if self._reuse(p['full'], dest):
+                    self._install(p, dest, p['channel'])
+                    return 'setup' if self._is_setup(p['channel'], dest) else 'full'
                 if p['mode'] == 'patch':
                     try:
                         out = self._patch(p)
@@ -422,7 +657,6 @@ class Updater:
         if n != p['targetSize'] or hx != p['targetSha256']:
             _rm(out)
             raise UpdateError('BAD_HASH')
-        _rm(pf)
         return out
 
     def _base_for(self, p, hd):
@@ -764,15 +998,6 @@ def _spawn_detached(args, cwd=None):
         kw['start_new_session'] = True
     return subprocess.Popen(args, **kw)
 
-
-def _open_url(u):
-    try:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl(u))
-    except Exception:
-        import webbrowser
-        webbrowser.open(u)
 
 
 def _safe_name(n):

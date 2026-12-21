@@ -130,7 +130,7 @@
       var man = await loadManifest(), op = opts();
       var p = man ? plan(man, op) : null;
       if (p && FC.storage) FC.storage.set('whatsnew.pending', { version: p.version, notes: p.notes });
-      var bgOk = p && canBackground();
+      var bgOk = p && !g.document && canBackground();
       set({ status: p ? (bgOk ? 'queued' : 'available') : 'none', plan: p, current: op.version, checkedAt: new Date().toISOString(), error: null });
       if (bgOk) setTimeout(function () { background(p); }, 0);
       return p;
@@ -142,20 +142,39 @@
 
   async function fetchVerified(item, mode) {
     set({ status: 'downloading', mode: mode, progress: { done: 0, total: item.size, pct: 0, remaining: item.size, speed: 0 } });
-    var bytes = await getBytes(item.url, { total: item.size, onProgress: function (p) { set({ progress: p }); } });
-    set({ status: 'verifying' });
-    if (bytes.length !== item.size || (await sha256(bytes)) !== item.sha256) throw Object.assign(new Error('BAD_HASH'), { code: 'BAD_HASH' });
+    var cache = null, key = item.url + (item.url.indexOf('?') < 0 ? '?' : '&') + 'fc_sha256=' + item.sha256;
+    var bytes;
+    try {
+      if (g.caches) {
+        cache = await g.caches.open('falcon-update-v1');
+        var saved = await cache.match(key);
+        if (saved) {
+          var candidate = new Uint8Array(await saved.arrayBuffer());
+          if (candidate.length === item.size && (await sha256(candidate)) === item.sha256) bytes = candidate;
+          else await cache.delete(key);
+        }
+      }
+    } catch (_) {}   // Storage may be disabled by the native web view.
+    if (!bytes) {
+      bytes = await getBytes(item.url, { total: item.size, onProgress: function (p) { set({ progress: p }); } });
+      set({ status: 'verifying' });
+      if (bytes.length !== item.size || (await sha256(bytes)) !== item.sha256) throw Object.assign(new Error('BAD_HASH'), { code: 'BAD_HASH' });
+      try { if (cache) await cache.put(key, new Response(bytes)); } catch (_) {}
+    } else {
+      set({ status: 'verifying' });
+    }
     return bytes;
   }
   /* ---------- otomatik (arka plan) güncelleme ----------
-     Kabuk "hazırla, kapanınca kur" destekliyorsa (FC.host.update.deferred: Electron) ve cfg.autoInstall !== false:
+     Kabuk "hazırla, kapanınca kur" destekliyorsa (FC.host.update.deferred: Electron) ve cfg.autoInstall === true:
      yeni sürüm bulununca kullanıcıya hiçbir şey sorulmadan arka planda indirilir, doğrulanır ve hazırlanır (status 'ready').
      Program kapanınca kabuk pencere açmadan kurar; bir sonraki açılışta yeni sürüm gelir ("neler yeni" gösterilir).
      Güncelle düğmesi o an basılırsa hazır güncelleme hemen kurulur ve program yeniden açılır. Hata olursa sessizce 'available'a döner. */
   function canBackground() {
     var h = host(), hu = h.update || {};
-    return cfg.autoInstall !== false && !!(h.can && h.can.update && hu.deferred && hu.applyStaged && hu.applyPatch && hu.installFull);
+    return cfg.autoInstall === true && !!(h.can && h.can.update && hu.deferred && hu.applyStaged && hu.applyPatch && hu.installFull);
   }
+  var applyRequested = false;
   async function background(p) {
     if (running || state.status === 'ready') return;
     running = true; set({ bg: true, error: null, fallback: false, patchError: null });
@@ -171,11 +190,15 @@
       set({ status: 'ready', plan: p, progress: null });
     } catch (e) {
       set({ status: 'available', error: null, bgError: e.code || e.message || 'ERR' });
-    } finally { running = false; set({ bg: false }); }
+    } finally {
+      running = false; set({ bg: false });
+      var apply = applyRequested; applyRequested = false;
+      if (apply && state.status === 'ready') run().catch(function () {});
+    }
   }
   /** Tek tuş: her şeyi yapar. Yama yolunda herhangi bir hata → tam dosya. Hazırlanmış güncelleme varsa hemen kurar. */
   async function run() {
-    if (running) return;
+    if (running) { if (state.bg) applyRequested = true; return; }
     var h = host();
     if (state.status === 'ready' && h.update && h.update.applyStaged) {
       try { set({ status: 'restarting' }); await h.update.applyStaged(); return 'staged'; }
@@ -185,9 +208,8 @@
     if (!p) return;
     if (state.status === 'ready') return run();
     if (!h.can || !h.can.update) {
-      set({ status: 'available' });
-      FC.ui && FC.ui.openUrl('https://github.com/' + (cfg.owner || OWNER) + '/' + cfg.repo + '/releases/latest');
-      return 'browser';
+      set({ status: 'error', error: 'NOT_PACKAGED' });
+      return;
     }
     running = true; set({ error: null, fallback: false, patchError: null });
     var meta = { version: p.version, channel: p.channel, targetSha256: p.targetSha256, targetSize: p.targetSize, file: p.full.file };
@@ -254,11 +276,69 @@
     var t = FC.t || function (k) { return k; };
     if (code === 'BAD_HASH') return t('fc.update.bad');
     if (code === 'OFFLINE') return t('fc.update.offline');
+    if (code === 'NOT_PACKAGED') return t('fc.update.nativeRequired');
     if (code === 'IZIN' || code === 'PERMISSION') return t('fc.update.permission');
     if (code === 'NETWORK' || code === 'TIMEOUT' || /failed to fetch/i.test(String(code))) return t('fc.update.network');
     return t('fc.update.failed', { e: code });
   }
-  var api = { start: start, check: check, run: run, subscribe: subscribe, state: snapshot, errorText: errorText, plan: plan, cmp: cmp, parse: parse, sha256: sha256, manifestUrl: manifestUrl, assetUrl: assetUrl, _reset: function () { cfg = {}; subs = []; running = false; state = { status: 'idle', current: '', plan: null, progress: null, mode: null, error: null, checkedAt: null }; if (timer) clearInterval(timer); timer = null; }, _config: function (c) { cfg = c; } };
+  var api = { start: start, check: check, run: run, subscribe: subscribe, state: snapshot, errorText: errorText, plan: plan, cmp: cmp, parse: parse, sha256: sha256, manifestUrl: manifestUrl, assetUrl: assetUrl, _reset: function () { cfg = {}; subs = []; running = false; applyRequested = false; state = { status: 'idle', current: '', plan: null, progress: null, mode: null, error: null, checkedAt: null }; if (timer) clearInterval(timer); timer = null; }, _config: function (c) { cfg = c; } };
+function makeUpdateNotice(language, install) {
+  const seen = new Set();
+  let dialog, banner, version;
+  function clear() {
+    if (dialog) dialog.remove();
+    if (banner) banner.remove();
+    dialog = banner = version = null;
+  }
+  return function present(next) {
+    if (!next) { clear(); return; }
+    if (!document.body || version === next) return;
+    clear();
+    version = next;
+    const labels = ({
+      en: ['Update available', 'Update now', 'Later'],
+      ar: ['يتوفر تحديث', 'حدّث الآن', 'لاحقًا']
+    })[language()] || ['Güncelleme var', 'Şimdi güncelle', 'Daha sonra'];
+    const title = labels[0] + ' · v' + next;
+    function button(label, action) {
+      const element = document.createElement('button');
+      element.type = 'button';
+      element.textContent = label;
+      element.onclick = action;
+      return element;
+    }
+    function apply() {
+      if (dialog && dialog.open) dialog.close();
+      install();
+    }
+    banner = button(title + ' · ' + labels[1], apply);
+    banner.style.cssText = 'position:fixed;inset-block-start:env(safe-area-inset-top,0px);inset-inline-start:50%;transform:translateX(-50%);z-index:2147483646;max-width:90vw;background:#153052;color:white;border:1px solid #9ab7d9;border-radius:6px;padding:6px 12px;cursor:pointer;-webkit-app-region:no-drag';
+    banner.dir = 'auto';
+    document.body.appendChild(banner);
+    if (seen.has(next)) return;
+    dialog = document.createElement('dialog');
+    dialog.style.cssText = 'position:fixed;inset:0;margin:auto;width:max-content;height:max-content;max-width:90vw;border-radius:12px;padding:20px;z-index:2147483647;-webkit-app-region:no-drag';
+    dialog.setAttribute('aria-label', title);
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    dialog.append(heading, button(labels[1], apply), button(labels[2], () => dialog.close()));
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    seen.add(next);
+  };
+}
   FC.updater = api;
+
+  if (g.document) {
+    const present = makeUpdateNotice(() => FC.i18n ? FC.i18n.lang() : 'tr', () => api.run().catch(() => {}));
+    function reflect(s) {
+      if (!g.document.body) return;
+      if (s.status === 'none' || s.status === 'done') present(null);
+      else if (s.plan && ['available', 'queued', 'ready'].includes(s.status)) present(s.plan.version);
+    }
+    subscribe(reflect);
+    if (!g.document.body) g.document.addEventListener('DOMContentLoaded', () => reflect(snapshot()), {once:true});
+  }
+
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -142,7 +142,7 @@ def test_patch_failure_falls_back_to_full(appdirs):
 
 
 def test_patch_with_unknown_base_falls_back(appdirs):
-    (appdirs['old'] / '_internal' / 'ver.txt').write_text('elle değişti')   # kurulu klasör yamanın kaynağı değil
+    (appdirs['old'] / '_internal' / 'ver.txt').write_text('elle değişti', encoding='utf-8')
     u = mk(appdirs)
     assert u.run() == 'full' and u.state['patchError'] == 'NO_BASE'
 
@@ -175,12 +175,52 @@ def test_offline_silent_check_keeps_state(appdirs):
     assert u.state['status'] == 'error' and u.state['error'] == 'OFFLINE'
 
 
-def test_not_packaged_opens_release_page(appdirs):
+def test_not_packaged_reports_in_app_without_browser(appdirs):
     opened = []
     u = Updater(repo='organizer', app='organizer', version='1.2.0', opener=server(appdirs['files']), can_update=False, open_url=opened.append,
                 staging=str(appdirs['tmp'] / 's'))
-    assert u.run() == 'browser'
-    assert opened == ['https://github.com/departures-mil/organizer/releases/latest']
+    with pytest.raises(UpdateError, match='NOT_PACKAGED'):
+        u.run()
+    assert u.state['error'] == 'NOT_PACKAGED'
+    assert opened == []
+
+
+def test_mirror_package_reused_before_patch(appdirs, monkeypatch):
+    root = appdirs['tmp'] / 'depot'
+    mirror = root / 'GitHub' / 'organizer' / '1.3.0'
+    mirror.mkdir(parents=True)
+    asset = mirror / 'O-1.3.0-win-app.zip'
+    asset.write_bytes(appdirs['full'])
+    monkeypatch.setenv('FALCON_UPDATE_DEPOT', str(root))
+    hits = []
+    u = mk(appdirs, hits=hits)
+    assert u.run() == 'full'
+    assert hits == ['latest.json']
+    assert asset.read_bytes() == appdirs['full']
+
+
+def test_partial_resumes_from_exact_offset(appdirs):
+    from pathlib import Path
+
+    u = mk(appdirs)
+    asset = json.loads(appdirs['files']['latest.json'])['assets']['win-app']
+    dest = Path(u.staging) / asset['file']
+    dest.parent.mkdir()
+    data = appdirs['full']
+    offset = len(data) // 3
+    Path(str(dest) + '.part').write_bytes(data[:offset])
+    Path(str(dest) + '.part.sha').write_text(asset['sha256'], encoding='ascii')
+
+    def resume(_, headers=None):
+        assert headers == {'Range': f'bytes={offset}-'}
+        stream = io.BytesIO(data[offset:])
+        stream.status = 206
+        stream.headers = {'Content-Range': f'bytes {offset}-{len(data)-1}/{len(data)}'}
+        return stream
+
+    u.opener = resume
+    u.download({**asset, 'url': 'https://github.com/demo'}, str(dest), 'full')
+    assert dest.read_bytes() == data
 
 
 def test_setup_channel_below_min_runs_installer(appdirs):
@@ -191,9 +231,9 @@ def test_setup_channel_below_min_runs_installer(appdirs):
     u = mk(appdirs, {'latest.json': json.dumps(m).encode(), 'O-Setup-1.3.0.exe': exe}, on_quit=lambda: quit_.append(1))
     assert u.run() == 'setup'
     # varsayılan: sessiz kurulum (NSIS /S) betikle — program kapanınca çalışır, bitince program yeniden açılır
-    assert u.spawned[0][0] == '/bin/sh' and quit_ == [1]
-    body = open(u.spawned[0][1]).read()
-    assert 'O-Setup-1.3.0.exe' in body and "'/S'" in body
+    assert u.spawned[0][0] == ('cmd.exe' if os.name == 'nt' else '/bin/sh') and quit_ == [1]
+    body = open(u.spawned[0][-1], encoding='utf-8').read()
+    assert 'O-Setup-1.3.0.exe' in body and '/S' in body
     # setup_args=None → eski davranış (argümansız)
     u2 = mk(appdirs, {'latest.json': json.dumps(m).encode(), 'O-Setup-1.3.0.exe': exe}, setup_args=None)
     assert u2.run() == 'setup' and u2.spawned[0][0].endswith('O-Setup-1.3.0.exe')
@@ -322,7 +362,7 @@ def test_auto_install_background_then_on_quit(appdirs):
     assert 'available' not in states and u.spawned == [] and quit_ == []
     assert u.check(silent=True)['version'] == '1.3.0' and u.state['status'] == 'ready'
     assert u.apply_pending(relaunch=False) is True
-    body = open(u.spawned[0][1]).read()
+    body = open(u.spawned[0][-1], encoding='utf-8').read()
     assert '--fc-updated' not in body.split('ok 1.3.0')[0].split('mv')[-1] or 'exit 0' in body
     assert u.apply_pending() is False
 
