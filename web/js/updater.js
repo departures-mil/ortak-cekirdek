@@ -330,6 +330,7 @@ function makeUpdateNotice(language, install) {
   FC.updater = api;
 
   if (g.document) {
+    api.showsUpdateNotice = true;
     const present = makeUpdateNotice(() => FC.i18n ? FC.i18n.lang() : 'tr', () => api.run().catch(() => {}));
     function reflect(s) {
       if (!g.document.body) return;
